@@ -2,11 +2,18 @@
 name = "cutaway"
 version = "0.1.0"
 description = "Draw a PyTorch CNN as a 3D architecture diagram"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Saatvik P Dixit" }]
 requires-python = ">=3.10"
 dependencies = [
     "resvg-py>=0.2",
     "torch>=2.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/SPD-RYUK/cutaway"
 
 [build-system]
 requires = ["uv_build>=0.14.0,<0.15.0"]
@@ -22,6 +29,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["gallery"]  # so the tests can import it
 
 [tool.ruff]
 line-length = 100
@@ -31,4 +39,4 @@ extend-exclude = ["*.md"]
 select = ["B", "E", "F", "I", "UP"]
 
 [tool.ty.environment]
-extra-paths = ["tests"]
+extra-paths = ["gallery", "tests"]
