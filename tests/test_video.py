@@ -18,5 +18,7 @@ def test_the_video_is_given_cutaways_own_numbers(tmp_path):
         (b.kind, b.channels) for b in blocks
     ]
     assert (tmp_path / "figure.png").read_bytes()[:4] == b"\x89PNG"
-    assert (tmp_path / "scene.tsx").exists()
+    assert (tmp_path / "shell-front.png").read_bytes()[:4] == b"\x89PNG"
+    for name in ("scene.tsx", "audio.ts", "textures.ts", "brief.md"):
+        assert (tmp_path / name).exists()
     assert (tmp_path / "fonts.ts").read_text(encoding="utf-8").endswith("];\n")

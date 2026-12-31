@@ -15,9 +15,8 @@ One idea: a cutaway drawing opens a shell to show what's inside. A model is a cl
 - nothing is said about the product that it doesn't do
 
 ## Moments
-0-2.2 s     A closed dark box marked resnet18(). Nothing of the inside shows. We want to see in.
-2.2-6.8 s   A cutting plane crosses it left to right. Behind the plane the shell is gone, the cut
-            face is hatched, and the blocks stand in 3D with their channel counts.
-6.8-9 s     The camera comes round to the front and the blocks settle into the saved figure.
-9-13 s      Close enough to read: along layer1 to layer3, numbers, shortcuts and legend.
-13-16 s     The one line that made it, then where to get it.
+0-2.7 s     A sealed dark-anodized box marked resnet18() sits on a sunlit studio drafting bed while a translucent blank input wafer (3, 224, 224) slides into its intake slot.
+2.7-7.3 s   An ISO Section A-A plane sweeps left to right across the box. Behind the hatched wall, all 26 blocks and 7 residual conduits stand in path-traced 3D with live channel and spatial readouts.
+7.3-9.3 s   An orbital telephoto crane swings around to match cabinet projection as the studio floods to white and crystallizes into the exact saved figure.
+9.3-12.6 s  Close inspection along layer1 to fc with drafting calipers highlighting collapsed repeats, traced skips, channel counts, spatial sizes, and legend.
+12.6-16 s   The full saved diagram sits framed above the one-line call, output format stamps (SVG, PNG, LaTeX), and repository URL.
