@@ -36,7 +36,7 @@ def _path(line: Line) -> str:
     return " ".join(commands)
 
 
-def element(shape: Shape) -> str:
+def _element(shape: Shape) -> str:
     match shape:
         case Polygon(points, fill, outline, dashed):
             edge = ""
@@ -71,4 +71,4 @@ def render_svg(diagram: Diagram, scene: Scene, *, title: str | None = None) -> s
         f'height="{drawing.height}" viewBox="0 0 {drawing.width} {drawing.height}" '
         f'font-family="{escape(FONT)}" style="max-width: 100%; height: auto">'
     )
-    return "\n".join([opening, *map(element, drawing.shapes), "</svg>"])
+    return "\n".join([opening, *map(_element, drawing.shapes), "</svg>"])

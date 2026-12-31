@@ -8,9 +8,9 @@ cutaway draws a PyTorch CNN as a 3D diagram you can put in a paper or on a slide
 model once on a blank image and draws each step. The channel counts and image sizes in the
 figure are the ones that run produced.
 
-![A demo: the blocks of a small network appear as its forward method runs, followed by ResNet-18, VGG-16, ResNet-50 and U-Net](gallery/media/demo.gif)
+![A closed box marked resnet18() is cut open. The blocks inside turn to face you and become the diagram cutaway saves.](gallery/media/demo.gif)
 
-The demo is also available [as an MP4](gallery/media/demo.mp4).
+[Watch it at full quality (MP4, 16 seconds)](gallery/media/demo.mp4)
 
 ```python
 from cutaway import draw
@@ -131,11 +131,19 @@ uv run ty check
 
 CI runs these checks on Python 3.10 and 3.12, and compiles the TikZ figures with pdflatex.
 
-To rebuild the gallery or the demo video:
+To rebuild the gallery:
 
 ```bash
 uv run python gallery/build.py
-uv run python gallery/demo.py  # needs ffmpeg
+```
+
+The demo video is made with [raea](https://github.com/shinyobjectz/raea). `gallery/video/scene.tsx` draws the boxes
+from cutaway's own layout of ResNet-18 and ends on the PNG cutaway saves. Put its data into a
+raea project, then render it there:
+
+```bash
+uv run python gallery/video/export.py ~/raea/cutaway/demo
+cd ~/raea/cutaway/demo && raea render scene.tsx demo.mp4
 ```
 
 ## Credits
