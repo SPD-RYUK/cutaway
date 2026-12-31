@@ -8,9 +8,9 @@ cutaway draws a PyTorch CNN as a 3D diagram you can put in a paper or on a slide
 model once on a blank image and draws each step. The channel counts and image sizes in the
 figure are the ones that run produced.
 
-![A closed box marked resnet18() is cut open. The blocks inside turn to face you and become the diagram cutaway saves.](gallery/media/demo.gif)
+[![A sealed box marked resnet18() is cut open along Section A-A to reveal all 26 ResNet-18 blocks and 7 residual shortcuts in 3D, then transitions into the exact diagram cutaway saves.](gallery/media/demo.gif)](gallery/media/demo.mp4)
 
-[Watch it at full quality (MP4, 16 seconds)](gallery/media/demo.mp4)
+> [Watch the full-quality demo with audio (MP4 — 1280×720, 30 fps, 16 s)](gallery/media/demo.mp4)
 
 ```python
 from cutaway import draw
@@ -29,12 +29,18 @@ cutaway is not on PyPI yet. Install it from GitHub with Python 3.10 or newer:
 pip install git+https://github.com/SPD-RYUK/cutaway.git
 ```
 
-This installs PyTorch and resvg-py too. You don't need a GPU, LaTeX or system libraries to
-save SVG or PNG files.
+Or with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv add git+https://github.com/SPD-RYUK/cutaway.git
+```
+
+This installs PyTorch (`>=2.0`) and `resvg-py` (`>=0.2`) too. You don't need a GPU, LaTeX, or
+system libraries to save SVG or PNG files.
 
 ## Draw a model
 
-This example uses a model from torchvision, which you install separately.
+This example uses a model from `torchvision`, which you install separately.
 
 ```python
 from torchvision.models import resnet18
@@ -45,16 +51,40 @@ figure = draw(resnet18(), input_size=(3, 224, 224), title="ResNet-18")
 figure.save("resnet18.svg")
 ```
 
-In a Jupyter notebook, a `figure` on the last line of a cell displays itself.
+In a Jupyter notebook, a `figure` on the last line of a cell displays itself via `_repr_svg_()`.
 
-| Argument | What it does |
-|---|---|
-| `input_size` | The shape of one input without the batch size, such as `(3, 224, 224)` |
-| `title` | A heading above the diagram |
-| `collapse` | `True`, the default, draws repeated blocks once with a ×N bracket. `False` draws them all |
+### API reference
 
-If the model can't run on that size, `draw` raises `TraceError`. The message names the layer or
-operation that failed and the shapes it received.
+cutaway exports three public symbols: `draw`, `Figure`, and `TraceError`.
+
+#### `draw(model, input_size, *, title=None, collapse=True) -> Figure`
+
+| Argument | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `model` | `torch.nn.Module` | required | The network to trace. Its `training` flags and buffers are restored after tracing. |
+| `input_size` | `tuple[int, ...]` | required | Shape of one input without the batch size, such as `(3, 224, 224)` |
+| `title` | `str` or `None` | `None` | Heading drawn above the diagram |
+| `collapse` | `bool` | `True` | `True` draws consecutive identical modules once with a `×N` bracket; `False` draws every block |
+
+If the model cannot run on `input_size`, `draw()` raises `TraceError`. The message names the
+layer or operation that failed and the tensor shapes it received.
+
+#### `Figure`
+
+| Attribute / Method | Description |
+| --- | --- |
+| `figure.save(path)` | Writes `.svg`, `.png`, or `.tex` (chosen by file extension) and returns a `pathlib.Path`. Raises `ValueError` for unsupported extensions. |
+| `figure.svg` | Complete SVG document as a string |
+| `figure.tikz` | Standalone LaTeX (`\documentclass{standalone}`) TikZ document as a string |
+| `figure._repr_svg_()` | Returns `figure.svg` for inline rendering in Jupyter notebooks |
+
+### Output formats
+
+| Extension | Output | Extra requirements | Best for |
+| --- | --- | --- | --- |
+| `.svg` | Responsive vector SVG | None | Web pages, READMEs, vector editors |
+| `.png` | Raster PNG rendered at `2×` zoom via `resvg-py` | At least one system sans-serif font | Slides, docs, quick sharing |
+| `.tex` | Standalone TikZ (`lmodern` + `tikz`) | `pdflatex`, `texlive-latex-extra`, `texlive-pictures`, `lmodern` (to compile) | LaTeX papers, editable vector figures |
 
 ## Gallery
 
@@ -72,26 +102,26 @@ GitHub shrinks these to fit the page. Click one to open it at full size.
 
 ![U-Net diagram](gallery/figures/unet.svg)
 
-[gallery/figures](gallery/figures) has each of these, and ResNet-50, as SVG, PNG and TikZ.
+[gallery/figures](gallery/figures) has each of these, and ResNet-50, as SVG, PNG, and TikZ.
 
 ## Read a diagram
 
 | You see | It means |
-|---|---|
-| Color of a box | The kind of layer, named in the legend |
+| --- | --- |
+| Color of a box | The kind of layer, named in the legend (shades differ in grayscale luminance so figures survive black-and-white printing) |
 | Orange band on a box, or orange ring in a circle | An activation such as ReLU follows |
 | Two names under a box | Two activations in a row |
 | Number under a box | Channels |
 | Tilted number | Image height and width, written once per stage |
-| Circle with a plus, two bars or a cross | Add, concatenate or multiply |
+| Circle with a plus, two bars, or a cross | Add, concatenate, or multiply |
 | Line over the top | A shortcut. Its label says which layers it passes through, or how its shape changes |
-| Bracket marked ×2 or more | Those blocks repeat that many times |
+| Bracket marked `×2` or more | Those blocks repeat that many times |
 | Dashed grey box | A layer cutaway doesn't know, labelled with its type |
 
 ## What it can draw
 
-cutaway is tested on simple CNNs, VGG-16, ResNet-18, ResNet-50 and U-Net. It also draws
-GoogLeNet, MobileNetV3 and ConvNeXt.
+cutaway is tested on simple CNNs, VGG-16, ResNet-18, ResNet-50, and U-Net. It also draws
+GoogLeNet, MobileNetV3, and ConvNeXt.
 
 ## Limits
 
@@ -104,17 +134,53 @@ GoogLeNet, MobileNetV3 and ConvNeXt.
 
 ## How it works
 
+```mermaid
+flowchart LR
+    M["nn.Module + input_size"] --> T["trace.py + axes.py"]
+    T -->|"Graph"| G["group.py"]
+    G -->|"Diagram"| L["layout.py"]
+    L -->|"Scene"| D["drawing.py + style.py"]
+    D -->|"Drawing"| S["svg.py"]
+    D -->|"Drawing"| K["tikz.py"]
+    S -->|".svg / resvg-py .png"| F["Figure"]
+    K -->|".tex"| F
+```
+
 1. `trace.py` runs the model once on an all-zero input. PyTorch module hooks report each layer,
    and a `TorchFunctionMode` reports operations that aren't layers, such as `out += identity`.
    `axes.py` follows which dimension holds the channels.
 2. `group.py` folds normalization and activations into the layer before them. The longest path
    from input to output becomes the main line, and other paths become shortcuts. Where a side
-   path pools the image down to 1×1, as in squeeze-and-excite, the main line goes the other way.
+   path pools the image down to `1×1`, as in squeeze-and-excite, the main line goes the other way.
    Blocks with the same image size form a stage, and identical modules in a row collapse into one.
 3. `layout.py` sizes each box on a log scale. Channels set the width, and the image size sets
    the height and depth.
 4. `drawing.py` makes one list of shapes and labels. `svg.py` and `tikz.py` write that list
-   out, and resvg turns the SVG into a PNG.
+   out, and `resvg-py` turns the SVG into a PNG.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full module map and design invariants.
+
+## Troubleshooting & FAQ
+
+- **`TraceError` mentioning a missing batch dimension or mismatched shape:** Pass `input_size`
+  *without* the batch size—use `(3, 224, 224)`, not `(1, 3, 224, 224)`. cutaway prepends a batch
+  dimension of `1` automatically.
+- **`RuntimeError: no usable font was found` when saving `.png`:** Minimal Linux containers often
+  ship without system fonts. Install a sans-serif font package (for example `fonts-dejavu-core` or
+  `fonts-liberation` on Debian/Ubuntu), or save as `.svg` / `.tex`.
+- **A custom `nn.Module` shows up as a dashed grey box:** Leaf modules that aren't standard
+  PyTorch/torchvision layer classes are drawn as `"other"` blocks labelled with their class name.
+  If a container module wraps standard PyTorch layers as child submodules, cutaway traces inside
+  it automatically.
+- **Does `draw()` change `BatchNorm` running stats or `training` mode?** No. `trace()` sets
+  `training = False` directly, runs under `torch.no_grad()`, and restores all module training
+  flags and buffers in a `finally` block. `torch.compile` wrappers are unwrapped via `_orig_mod`,
+  and models with lazy layers are deep-copied before tracing.
+- **Compiling a `.tex` file fails locally:** Saved `.tex` files use `\documentclass{standalone}`,
+  `lmodern`, and `tikz`. On Debian/Ubuntu, install
+  `texlive-latex-extra texlive-pictures lmodern`, then run `pdflatex figure.tex`.
+
+For more help, see [SUPPORT.md](SUPPORT.md).
 
 ## Development
 
@@ -123,13 +189,15 @@ You need [uv](https://docs.astral.sh/uv/).
 ```bash
 git clone https://github.com/SPD-RYUK/cutaway.git
 cd cutaway
+uv sync --locked
 uv run pytest
 uv run ruff check
 uv run ruff format --check
 uv run ty check
 ```
 
-CI runs these checks on Python 3.10 and 3.12, and compiles the TikZ figures with pdflatex.
+CI runs these checks across Python 3.10–3.13, verifies the built wheel, and compiles the TikZ
+gallery figures with `pdflatex`.
 
 To rebuild the gallery:
 
@@ -137,14 +205,23 @@ To rebuild the gallery:
 uv run python gallery/build.py
 ```
 
-The demo video is made with [raea](https://github.com/shinyobjectz/raea). `gallery/video/scene.tsx` draws the boxes
-from cutaway's own layout of ResNet-18 and ends on the PNG cutaway saves. Put its data into a
-raea project, then render it there:
+The demo video is made with [raea](https://github.com/shinyobjectz/raea). `gallery/video/scene.tsx`
+draws the boxes from cutaway's own layout of ResNet-18 and ends on the PNG cutaway saves. Export
+its data into a raea project, then render it there:
 
 ```bash
 uv run python gallery/video/export.py ~/raea/cutaway/demo
 cd ~/raea/cutaway/demo && raea render scene.tsx demo.mp4
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on tests, commits, and pull requests.
+
+## Project docs & governance
+
+- [Architecture](ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+- [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security Policy](SECURITY.md) · [Support](SUPPORT.md) · [Maintainers](MAINTAINERS.md)
+- **Citing cutaway:** If you use cutaway diagrams in a paper, use GitHub's **Cite this
+  repository** button or [CITATION.cff](CITATION.cff).
 
 ## Credits
 

@@ -1,0 +1,15 @@
+* text=auto eol=lf
+
+# Binary media and fonts
+*.png binary
+*.gif binary
+*.mp4 binary
+*.pdf binary
+*.woff2 binary
+*.ttf binary
+
+# Mark lockfiles and generated gallery artifacts for cleaner diffs and language stats
+uv.lock linguist-generated=true
+gallery/figures/*.svg linguist-generated=true
+gallery/figures/*.tex linguist-generated=true
+gallery/figures/index.html linguist-generated=true

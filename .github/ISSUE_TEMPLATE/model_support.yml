@@ -1,0 +1,46 @@
+name: Model or layer support
+description: Request support for a PyTorch CNN architecture, custom layer, or tensor operation.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        cutaway focuses on PyTorch CNNs and spatial architectures. Use this form if a model fails to trace, shows an unknown dashed box, or routes shortcuts unexpectedly.
+
+  - type: input
+    id: model_name
+    attributes:
+      label: Model or layer name
+      placeholder: "e.g., torchvision.models.efficientnet_b0 or nn.GroupNorm"
+    validations:
+      required: true
+
+  - type: textarea
+    id: snippet
+    attributes:
+      label: Model code and input_size
+      description: Paste the minimal code needed to construct and trace the model.
+      render: python
+    validations:
+      required: true
+
+  - type: dropdown
+    id: current_behavior
+    attributes:
+      label: Current behavior
+      options:
+        - Raises TraceError
+        - Draws as a dashed grey "other" box
+        - Wrong channel count or spatial size
+        - Shortcuts or repeats are grouped/routed incorrectly
+        - Diagram is too large or overlapping to read
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_behavior
+    attributes:
+      label: Expected diagram behavior
+      description: Describe how you would expect this layer or architecture to appear.
+    validations:
+      required: true

@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -14,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.12"]
+        python: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -25,6 +29,26 @@ jobs:
       - run: uv run ruff format --check
       - run: uv run ty check
       - run: uv run pytest -q
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv build
+      - name: Verify built wheel
+        run: |
+          uv sync --locked --no-install-project
+          uv pip install --no-deps dist/*.whl
+          uv run --no-sync python -c "
+          import importlib.resources as res
+          import torch.nn as nn
+          import cutaway
+          assert set(cutaway.__all__) == {'Figure', 'TraceError', 'draw'}
+          assert res.files('cutaway').joinpath('py.typed').is_file()
+          fig = cutaway.draw(nn.Sequential(nn.Conv2d(3, 8, 3, padding=1), nn.ReLU()), (3, 16, 16))
+          assert fig.svg.startswith('<svg') and r'\begin{tikzpicture}' in fig.tikz
+          "
 
   latex:
     runs-on: ubuntu-latest
