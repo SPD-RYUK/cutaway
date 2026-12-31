@@ -1,107 +1,148 @@
 # cutaway
 
-Draw a PyTorch CNN as a 3D architecture diagram, in one line.
+[![CI](https://github.com/SPD-RYUK/cutaway/actions/workflows/ci.yml/badge.svg)](https://github.com/SPD-RYUK/cutaway/actions/workflows/ci.yml)
+![Python 3.10 or newer](https://img.shields.io/badge/python-3.10%2B-blue)
+[![MIT license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-![ResNet-18 drawn by cutaway](gallery/figures/resnet18.png)
+cutaway draws a PyTorch CNN as a 3D diagram for your report, slides or paper. It runs your
+model once on a blank image and draws each step. The channel counts and image sizes in the
+figure are the ones that run produced.
+
+![A demo: the blocks of a small network appear as its forward method runs, followed by ResNet-18, VGG-16, ResNet-50 and U-Net](gallery/media/demo.gif)
+
+The demo is also available [as an MP4](gallery/media/demo.mp4).
 
 ```python
-draw(model, input_size=(3, 224, 224)).save("model.png")  # or .svg, or .tex for LaTeX
+from cutaway import draw
+
+draw(model, input_size=(3, 224, 224)).save("model.png")
 ```
 
-Every number in the figure comes from running your model once on a blank input, and your
-model is left as it was. The style follows
-[PlotNeuralNet](https://github.com/HarisIqbal88/PlotNeuralNet), without writing LaTeX by hand.
+Save a `.svg` for the web, a `.png` for slides, or a `.tex` file of TikZ that you can edit in
+LaTeX. Your model is left as it was.
 
 ## Install
 
-You need Python 3.10 or newer. Install from source:
+cutaway is not on PyPI yet. Install it from GitHub with Python 3.10 or newer:
 
 ```bash
-git clone https://github.com/SPD-RYUK/cutaway.git
-pip install ./cutaway
+pip install git+https://github.com/SPD-RYUK/cutaway.git
 ```
 
-This also installs PyTorch and resvg-py. SVG and PNG need no GPU, LaTeX or system libraries.
+This installs PyTorch and resvg-py too. You don't need a GPU, LaTeX or system libraries to
+save SVG or PNG files.
 
-## Use
+## Draw a model
 
-This example also needs torchvision.
+This example uses a model from torchvision, which you install separately.
 
 ```python
 from torchvision.models import resnet18
 
 from cutaway import draw
 
-figure = draw(resnet18(), input_size=(3, 224, 224))
-figure.save("resnet18.svg")  # .svg, .png or .tex
+figure = draw(resnet18(), input_size=(3, 224, 224), title="ResNet-18")
+figure.save("resnet18.svg")
 ```
 
-In a Jupyter notebook, `figure` shows itself.
+In a Jupyter notebook, a `figure` on the last line of a cell displays itself.
 
-- `input_size` is the shape of one input without the batch size: `(channels, height, width)`.
-- `title="..."` adds a heading.
-- `collapse=False` draws every block, including repeated ones.
-- If the model can't run on that size, you get a `TraceError` naming the layer and the shape
-  it received.
+| Argument | What it does |
+|---|---|
+| `input_size` | The shape of one input without the batch size, such as `(3, 224, 224)` |
+| `title` | A heading above the diagram |
+| `collapse` | `True`, the default, draws repeated blocks once with a ×N bracket. `False` draws them all |
 
-## Reading a figure
+If the model can't run on that size, `draw` raises `TraceError`. The message names the layer or
+operation that failed and the shapes it received.
+
+## Gallery
+
+GitHub shrinks these to fit the page. Click one to open it at full size.
+
+**VGG-16**
+
+![VGG-16 diagram](gallery/figures/vgg16.svg)
+
+**ResNet-18**
+
+![ResNet-18 diagram](gallery/figures/resnet18.svg)
+
+**U-Net**
+
+![U-Net diagram](gallery/figures/unet.svg)
+
+[gallery/figures](gallery/figures) has each of these, and ResNet-50, as SVG, PNG and TikZ.
+
+## Read a diagram
 
 | You see | It means |
 |---|---|
-| Box colour | The kind of layer (see the legend) |
+| Color of a box | The kind of layer, named in the legend |
 | Orange band on a box, or orange ring in a circle | An activation such as ReLU follows |
 | Two names under a box | Two activations in a row |
 | Number under a box | Channels |
-| Tilted number | Image size, written once per stage |
-| ⊕, ‖ in a circle, ⊗ | Add, concatenate, multiply |
-| Line over the top | A shortcut; its label says what the data passes through, or how its shape changes |
-| Bracket with ×2, ×3... | Those blocks repeat that many times |
+| Tilted number | Image height and width, written once per stage |
+| Circle with a plus, two bars or a cross | Add, concatenate or multiply |
+| Line over the top | A shortcut. Its label says which layers it passes through, or how its shape changes |
+| Bracket marked ×2 or more | Those blocks repeat that many times |
 | Dashed grey box | A layer cutaway doesn't know, labelled with its type |
 
-## Supported models
+## What it can draw
 
-Tested: simple CNNs, VGG-16, ResNet-18, ResNet-50 and U-Net. GoogLeNet, MobileNetV3 and
-ConvNeXt also draw.
-
-See the [gallery](gallery/figures/) (open `gallery/figures/index.html` in a browser).
+cutaway is tested on simple CNNs, VGG-16, ResNet-18, ResNet-50 and U-Net. It also draws
+GoogLeNet, MobileNetV3 and ConvNeXt.
 
 ## Limits
 
-- Made for CNNs. Transformers aren't supported.
-- Densely connected networks are too large to read: DenseNet-121 draws 189 blocks.
-- A model with several outputs shows the path to one of them, with a warning.
-- cutaway follows which dimension holds the channels through reshapes, `permute`,
-  `squeeze`, averaging and matrix products. Code that rearranges values with `einsum` can
-  still be labelled wrongly.
-- PNG export needs at least one font installed, and stops with an error if there is none.
+- Transformers aren't supported.
+- DenseNet is too large to read. DenseNet-121 draws 189 blocks.
+- For a model with several outputs, cutaway shows the path to one of them and warns you.
+- A model can take only one input.
+- Code that rearranges values with `einsum` may get wrong channel counts.
+- Saving a PNG needs at least one font on your machine. Without one, cutaway raises an error.
 
 ## How it works
 
-Four steps, each in its own file under `src/cutaway/`:
-
-1. **Trace** (`trace.py`). Run the model once on an all-zero input. Module hooks report each
-   layer, and a `TorchFunctionMode` reports the operations that aren't layers, such as
-   `out += identity`. The result is a graph: every step, its output shape and what fed it.
-   `axes.py` keeps track of which dimension holds the channels. This is the only step that
-   uses PyTorch.
-2. **Group** (`group.py`). Fold normalization and activations into the layer before them.
-   The longest path from input to output becomes the main line (avoiding side routes that
-   shrink the image to 1×1), and other routes into it become shortcuts. Neighbouring blocks of the same image size form a stage. Identical
-   modules in a row collapse into one, marked ×N.
-3. **Lay out** (`layout.py`). Size each block on a log scale (channels set the width, image
-   size sets the height and depth), place the blocks left to right and route shortcuts above.
-4. **Draw** (`drawing.py`, then `svg.py` or `tikz.py`). Build one list of shapes and labels
-   and write it as SVG or TikZ. The PNG is the SVG rendered by resvg.
+1. `trace.py` runs the model once on an all-zero input. PyTorch module hooks report each layer,
+   and a `TorchFunctionMode` reports operations that aren't layers, such as `out += identity`.
+   `axes.py` follows which dimension holds the channels.
+2. `group.py` folds normalization and activations into the layer before them. The longest path
+   from input to output becomes the main line, and other paths become shortcuts. Where a side
+   path pools the image down to 1×1, as in squeeze-and-excite, the main line goes the other way.
+   Blocks with the same image size form a stage, and identical modules in a row collapse into one.
+3. `layout.py` sizes each box on a log scale. Channels set the width, and the image size sets
+   the height and depth.
+4. `drawing.py` makes one list of shapes and labels. `svg.py` and `tikz.py` write that list
+   out, and resvg turns the SVG into a PNG.
 
 ## Development
 
+You need [uv](https://docs.astral.sh/uv/).
+
 ```bash
+git clone https://github.com/SPD-RYUK/cutaway.git
+cd cutaway
 uv run pytest
 uv run ruff check
 uv run ruff format --check
 uv run ty check
-uv run python gallery/build.py  # rebuild gallery/figures
 ```
+
+CI runs these checks on Python 3.10 and 3.12, and compiles the TikZ figures with pdflatex.
+
+To rebuild the gallery or the demo video:
+
+```bash
+uv run python gallery/build.py
+uv run python gallery/demo.py  # needs ffmpeg
+```
+
+## Credits
+
+The look follows [PlotNeuralNet](https://github.com/HarisIqbal88/PlotNeuralNet) by Haris Iqbal.
+[resvg](https://github.com/linebender/resvg) renders the PNG files through
+[resvg-py](https://github.com/baseplate-admin/resvg-py).
 
 ## License
 

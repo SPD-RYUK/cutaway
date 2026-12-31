@@ -47,7 +47,7 @@ MODELS = [
         UNet,
         (1, 256, 256),
         "UNet()",
-        "Shrinks the image, grows it back, and hands detail across at every level.",
+        "Shrinks the image, then grows it back, joining features from the way down at each level.",
     ),
 ]
 

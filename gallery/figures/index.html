@@ -56,7 +56,7 @@
 </section>
 <section id="unet">
   <h2>U-Net</h2>
-  <p>Shrinks the image, grows it back, and hands detail across at every level.</p>
+  <p>Shrinks the image, then grows it back, joining features from the way down at each level.</p>
   <pre><code>draw(UNet(), (1, 256, 256))</code></pre>
   <div class="figure"><img src="unet.svg" alt="3D diagram of U-Net"></div>
   <p class="files">
