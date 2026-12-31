@@ -44,6 +44,18 @@ class Residual(nn.Module):
         return self.relu(out)
 
 
+class Wrapped(nn.Module):
+    """Passes another model's output through ``fn``, to return it in an unusual container."""
+
+    def __init__(self, model, fn):
+        super().__init__()
+        self.model = model
+        self.fn = fn
+
+    def forward(self, x):
+        return self.fn(self.model(x))
+
+
 class TinyUNet(nn.Module):
     """One U-Net level: shrink, grow back, and join with the early features."""
 

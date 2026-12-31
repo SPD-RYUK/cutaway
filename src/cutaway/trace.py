@@ -12,14 +12,22 @@ later step uses that tensor we know where the connection comes from.
 This is the only module in cutaway that imports torch.
 """
 
+import copy
+import itertools
 from collections.abc import Iterable, Iterator
 from typing import Any
 
 import torch
 from torch import nn
+from torch.nn.modules.conv import _ConvNd
+from torch.nn.parameter import UninitializedBuffer, UninitializedParameter
 from torch.overrides import TorchFunctionMode
 
 from cutaway.graph import Graph, Kind, Node
+
+
+class TraceError(ValueError):
+    """The model couldn't be traced, so there is nothing to draw."""
 
 
 def _table(groups: dict[Kind, str]) -> dict[str, Kind]:
@@ -115,7 +123,8 @@ class _Recorder(TorchFunctionMode):
         self.nodes: list[Node] = []
         self.producer: dict[int, int] = {}  # id(tensor) -> id of the node that made it
         self.alive: list[torch.Tensor] = []  # stops Python from reusing those ids
-        self.stack: list[str] = []  # paths of the modules that are running now
+        # The modules running now, outermost first: (path, module, shapes it was given).
+        self.stack: list[tuple[str, nn.Module, list[tuple[int, ...]]]] = []
         self.inside_layer = 0
         self.handles = []
         self.paths: dict[nn.Module, list[str]] = {}
@@ -126,23 +135,38 @@ class _Recorder(TorchFunctionMode):
 
     def attach(self) -> None:
         for module in self.paths:
-            self.handles.append(module.register_forward_pre_hook(self._enter))
+            self.handles.append(module.register_forward_pre_hook(self._enter, with_kwargs=True))
             self.handles.append(module.register_forward_hook(self._leave, with_kwargs=True))
 
     def detach(self) -> None:
         for handle in self.handles:
             handle.remove()
 
-    def _enter(self, module: nn.Module, args: tuple) -> None:
+    def location(self) -> str:
+        """Which module was running and what it was given, for error messages."""
+        if not self.stack:
+            return "the model"
+        path, module, shapes = self.stack[-1]
+        kind = type(module).__name__
+        where = f"'{path}' ({kind})" if path else kind
+        given = ", ".join(map(str, shapes))
+        return f"{where}, which got input of shape {given}" if given else where
+
+    def _scope(self) -> str:
+        return self.stack[-1][0] if self.stack else ""
+
+    def _enter(self, module: nn.Module, args: tuple, kwargs: dict) -> None:
         # A shared module has several paths; take the one under whoever is calling it.
-        parent = self.stack[-1] if self.stack else ""
+        parent = self._scope()
         paths = self.paths[module]
-        self.stack.append(next((p for p in paths if p.startswith(f"{parent}.")), paths[0]))
+        path = next((p for p in paths if p.startswith(f"{parent}.")), paths[0])
+        shapes = [tuple(t.shape) for t in _tensors((args, kwargs))]
+        self.stack.append((path, module, shapes))
         if _is_layer(module):
             self.inside_layer += 1
 
     def _leave(self, module: nn.Module, args: tuple, kwargs: dict, output: Any) -> None:
-        path = self.stack.pop()
+        path = self.stack.pop()[0]
         if not _is_layer(module):
             return
         self.inside_layer -= 1
@@ -150,6 +174,16 @@ class _Recorder(TorchFunctionMode):
         if self.inside_layer or isinstance(module, nn.Identity | nn.Sequential):
             return
         type_name = type(module).__name__
+        given = next(_tensors((args, kwargs)), None)
+        # A convolution also accepts one image with no batch dimension, and would then
+        # have its batch read as channels. That happens when input_size is too short.
+        if isinstance(module, _ConvNd) and given is not None:
+            if given.dim() == len(module.kernel_size) + 1:
+                raise TraceError(
+                    f"'{path or type_name}' ({type_name}) read {tuple(given.shape)} as one image "
+                    "with no batch dimension, so the shapes would be wrong. Is input_size "
+                    "missing the channels? For images it is (channels, height, width)."
+                )
         self._record(
             _module_kind(module) or "other",
             path or type_name,
@@ -179,8 +213,8 @@ class _Recorder(TorchFunctionMode):
             for tensor in outputs:
                 self._remember(tensor, source)
             return
-        scope = self.stack[-1] if self.stack else ""
-        self._record(_FUNCTION_KINDS.get(name, "other"), name, name, operands, outputs, scope)
+        kind = _FUNCTION_KINDS.get(name, "other")
+        self._record(kind, name, name, operands, outputs, self._scope())
 
     def _record(
         self,
@@ -209,14 +243,54 @@ class _Recorder(TorchFunctionMode):
         self.alive.append(tensor)
 
 
+def _blank_input(model: nn.Module, input_size: tuple[int, ...]) -> torch.Tensor:
+    """A batch of one, all zeros, on the model's device and in its precision."""
+    weight = next(itertools.chain(model.parameters(), model.buffers()), None)
+    if weight is None:
+        return torch.zeros(1, *input_size)
+    dtype = weight.dtype if weight.dtype.is_floating_point else None
+    return torch.zeros(1, *input_size, device=weight.device, dtype=dtype)
+
+
 def trace(model: nn.Module, input_size: tuple[int, ...]) -> Graph:
-    """Run one blank input of shape ``(1, *input_size)`` through the model and record it."""
-    blank = torch.zeros(1, *input_size)
+    """Run one blank input of shape ``(1, *input_size)`` through the model and record it.
+
+    The model is left as it was. It runs in eval mode without gradients, then every
+    module gets its own training flag back.
+
+    Raises:
+        TraceError: the forward pass failed, or the output can't be followed to the input.
+    """
+    weights = itertools.chain(model.parameters(), model.buffers())
+    if any(isinstance(w, UninitializedParameter | UninitializedBuffer) for w in weights):
+        model = copy.deepcopy(model)  # lazy layers create weights on first use: use a copy
+    blank = _blank_input(model, input_size)
     recorder = _Recorder(model, blank)
+    modes = {module: module.training for module in model.modules()}
     try:
         recorder.attach()
-        with recorder:
-            result = model(blank)
+        # Set the flag directly, so a model's own train() override never runs.
+        for module in modes:
+            module.training = False
+        try:
+            with torch.no_grad(), recorder:
+                result = model(blank)
+        except TraceError:
+            raise
+        except Exception as error:
+            raise TraceError(
+                f"the forward pass failed in {recorder.location()}\n"
+                f"Check that input_size={input_size} fits your model (without the batch size).\n"
+                f"PyTorch said: {error}"
+            ) from error
     finally:
         recorder.detach()
-    return Graph(tuple(recorder.nodes), recorder.sources(_tensors(result)))
+        for module, training in modes.items():
+            module.training = training
+    outputs = recorder.sources(_tensors(result))
+    if not outputs:
+        raise TraceError(
+            "couldn't follow the input to the model's output "
+            "(cutaway looks for it in tensors, tuples, lists and dicts)"
+        )
+    return Graph(tuple(recorder.nodes), outputs)
