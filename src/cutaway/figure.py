@@ -11,6 +11,7 @@ from cutaway.group import group
 from cutaway.layout import layout
 from cutaway.style import FONT
 from cutaway.svg import render_svg
+from cutaway.tikz import render_tikz
 from cutaway.trace import trace
 
 if TYPE_CHECKING:
@@ -38,20 +39,23 @@ class Figure:
     """A finished diagram. In a notebook it shows itself."""
 
     svg: str
+    tikz: str  # a complete LaTeX document
 
     def _repr_svg_(self) -> str:
         return self.svg
 
     def save(self, path: str | os.PathLike[str]) -> Path:
-        """Write the figure to a .svg or .png file, chosen by the file name."""
+        """Write the figure to a .svg, .png or .tex file, chosen by the file name."""
         path = Path(path)
         suffix = path.suffix.lower()
         if suffix == ".svg":
             path.write_text(self.svg, encoding="utf-8")
         elif suffix == ".png":
             path.write_bytes(_to_png(self.svg))
+        elif suffix == ".tex":
+            path.write_text(self.tikz, encoding="utf-8")
         else:
-            raise ValueError(f"cutaway saves .svg or .png files, not '{path.name}'")
+            raise ValueError(f"cutaway saves .svg, .png or .tex files, not '{path.name}'")
         return path
 
 
@@ -74,4 +78,5 @@ def draw(
         TraceError: the model couldn't be run on an input of that size.
     """
     diagram = group(trace(model, input_size), collapse=collapse)
-    return Figure(render_svg(diagram, layout(diagram), title=title))
+    scene = layout(diagram)
+    return Figure(render_svg(diagram, scene, title=title), render_tikz(diagram, scene, title=title))
