@@ -6,4 +6,6 @@ __pycache__/
 build/
 dist/
 out/
+# planning notes, kept on this machine only
+/docs/
 .DS_Store

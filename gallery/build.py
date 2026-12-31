@@ -1,6 +1,6 @@
 """Draw well-known networks and write a page that shows them.
 
-    uv run python gallery/build.py            # writes docs/gallery/
+    uv run python gallery/build.py            # writes gallery/figures/
     uv run python gallery/build.py some/dir   # writes somewhere else
 
 torchvision is needed for the models. The weights are random: only shapes are drawn.
@@ -113,5 +113,5 @@ def build(out_dir: Path) -> None:
 
 
 if __name__ == "__main__":
-    default = Path(__file__).resolve().parent.parent / "docs" / "gallery"
+    default = Path(__file__).resolve().parent / "figures"
     build(Path(sys.argv[1]) if len(sys.argv) > 1 else default)

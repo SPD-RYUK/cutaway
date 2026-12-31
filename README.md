@@ -2,7 +2,7 @@
 
 Draw a PyTorch CNN as a 3D architecture diagram, in one line.
 
-![ResNet-18 drawn by cutaway](docs/gallery/resnet18.png)
+![ResNet-18 drawn by cutaway](gallery/figures/resnet18.png)
 
 ```python
 draw(model, input_size=(3, 224, 224)).save("model.png")  # or .svg, or .tex for LaTeX
@@ -49,11 +49,12 @@ In a Jupyter notebook, `figure` shows itself.
 | You see | It means |
 |---|---|
 | Box colour | The kind of layer (see the legend) |
-| Orange band on a box | An activation such as ReLU follows |
+| Orange band on a box, or orange ring in a circle | An activation such as ReLU follows |
+| Two names under a box | Two activations in a row |
 | Number under a box | Channels |
 | Tilted number | Image size, written once per stage |
 | ⊕, ‖ in a circle, ⊗ | Add, concatenate, multiply |
-| Line over the top | A shortcut; its label says what the data passes through (long routes are summarised) |
+| Line over the top | A shortcut; its label says what the data passes through, or how its shape changes |
 | Bracket with ×2, ×3... | Those blocks repeat that many times |
 | Dashed grey box | A layer cutaway doesn't know, labelled with its type |
 
@@ -62,14 +63,13 @@ In a Jupyter notebook, `figure` shows itself.
 Tested: simple CNNs, VGG-16, ResNet-18, ResNet-50 and U-Net. GoogLeNet, MobileNetV3 and
 ConvNeXt also draw.
 
-See the [gallery](docs/gallery/) (open `docs/gallery/index.html` in a browser).
+See the [gallery](gallery/figures/) (open `gallery/figures/index.html` in a browser).
 
 ## Limits
 
 - Made for CNNs. Transformers aren't supported.
 - Densely connected networks are too large to read: DenseNet-121 draws 189 blocks.
 - A model with several outputs shows the path to one of them, with a warning.
-- An activation applied after an add, concatenate or multiply (as in ResNet) isn't shown.
 - cutaway follows which dimension holds the channels through reshapes, `permute`,
   `squeeze`, averaging and matrix products. Code that rearranges values with `einsum` can
   still be labelled wrongly.
@@ -100,7 +100,7 @@ uv run pytest
 uv run ruff check
 uv run ruff format --check
 uv run ty check
-uv run python gallery/build.py  # rebuild docs/gallery
+uv run python gallery/build.py  # rebuild gallery/figures
 ```
 
 ## License
