@@ -26,6 +26,7 @@ _LABEL_SPACE = 70  # under the boxes, for channel counts, repeat brackets and st
 _GAP = 14
 _STAGE_GAP = 30
 _CHARACTER = 7  # room to allow per character of a stage name
+_LABEL_CHARACTER = 6  # and per character of a shortcut label, which is smaller
 _ARC_CLEARANCE = 18  # between a shortcut and the tallest box under it
 _ARC_STEP = 22  # between stacked shortcuts, enough for a label
 
@@ -92,19 +93,28 @@ def _top(box: Box, side: int) -> Point:
     return box.x + (box.width + d) / 2 + side * min(box.width / 4, 4), box.y - d / 2
 
 
+def _reach(link: Link, start: float, end: float) -> tuple[float, float]:
+    """How far left and right a shortcut and its label go."""
+    middle, half = (start + end) / 2, len(link.label) * _LABEL_CHARACTER / 2
+    return min(start, middle - half), max(end, middle + half)
+
+
 def _arcs(links: tuple[Link, ...], boxes: list[Box]) -> list[Arc]:
-    """Route each shortcut above the boxes it passes, and above the shortcuts it overlaps."""
+    """Route each shortcut above the boxes it passes, and above what it would run into."""
     arcs: list[Arc] = []
-    placed: list[tuple[Link, float]] = []  # (link, height it runs at)
+    placed: list[tuple[Link, float, float, float]] = []  # (link, height, left, right)
     # Short ones first, so that longer ones go over them.
     for link in sorted(links, key=lambda x: (x.target - x.source, x.source)):
+        start, end = _top(boxes[link.source], 1), _top(boxes[link.target], -1)
+        left, right = _reach(link, start[0], end[0])
         spanned = boxes[link.source : link.target + 1]
         level = min(box.y - box.depth * SKEW for box in spanned) - _ARC_CLEARANCE
-        for other, height in placed:
-            if other.source < link.target and link.source < other.target:
+        for other, height, other_left, other_right in placed:
+            crosses = other.source < link.target and link.source < other.target
+            labels_meet = left < other_right + 6 and other_left < right + 6
+            if crosses or labels_meet:
                 level = min(level, height - _ARC_STEP)
-        placed.append((link, level))
-        start, end = _top(boxes[link.source], 1), _top(boxes[link.target], -1)
+        placed.append((link, level, left, right))
         arcs.append(Arc(link, (start, (start[0], level), (end[0], level), end)))
     return arcs
 
@@ -137,11 +147,16 @@ def layout(diagram: Diagram) -> Scene:
         x += padding
     arcs = _arcs(diagram.shortcuts, boxes)
 
-    # Move everything down so that the highest point sits one margin below the top.
+    # Move everything down so that the highest point sits one margin below the top, and
+    # right if a shortcut's label would hang off the left edge.
     ys = [y for box in boxes for face in faces(box).values() for _, y in face]
     ys += [y for arc in arcs for _, y in arc.points]
-    shift = _MARGIN - min(ys)
-    boxes = [replace(box, y=box.y + shift) for box in boxes]
-    arcs = [replace(arc, points=tuple((px, py + shift) for px, py in arc.points)) for arc in arcs]
-    height = max(ys) + shift + _LABEL_SPACE
-    return Scene(tuple(boxes), tuple(arcs), tuple(stages), x + _MARGIN, height)
+    reaches = [_reach(arc.link, arc.points[0][0], arc.points[-1][0]) for arc in arcs]
+    right = max([x, *(high for _, high in reaches)])
+    dx = max(0, _MARGIN - min([_MARGIN, *(low for low, _ in reaches)]))
+    dy = _MARGIN - min(ys)
+    boxes = [replace(box, x=box.x + dx, y=box.y + dy) for box in boxes]
+    arcs = [replace(arc, points=tuple((px + dx, py + dy) for px, py in arc.points)) for arc in arcs]
+    stages = [(name, start + dx, end + dx) for name, start, end in stages]
+    height = max(ys) + dy + _LABEL_SPACE
+    return Scene(tuple(boxes), tuple(arcs), tuple(stages), right + dx + _MARGIN, height)

@@ -22,6 +22,7 @@ from torch import nn
 from torch.nn.parameter import UninitializedBuffer, UninitializedParameter
 from torch.overrides import TorchFunctionMode
 
+from cutaway import axes
 from cutaway.graph import Graph, Kind, Node
 
 
@@ -81,8 +82,8 @@ _CONVOLUTIONS = frozenset(n for n, kind in _FUNCTION_KINDS.items() if kind in ("
 _PASS_THROUGH = frozenset(
     "view view_as reshape reshape_as permute contiguous transpose t movedim moveaxis "
     "swapaxes swapdims unsqueeze squeeze expand expand_as broadcast_to unflatten ravel "
-    "narrow select __getitem__ __get__ chunk split split_with_sizes unbind pad to type_as "
-    "float half double detach clone cpu cuda".split()
+    "narrow select __getitem__ chunk split split_with_sizes unbind pad to type_as "
+    "float half double detach clone cpu cuda mT mH T H data real imag".split()
 )
 
 # With only one tensor operand (x * 0.5, x - mean) these just rescale the values.
@@ -94,7 +95,11 @@ _ARITHMETIC = frozenset(
 
 def _module_kind(module: nn.Module) -> Kind | None:
     for cls in type(module).__mro__:
-        if cls.__name__ in _MODULE_KINDS:
+        # Only torch's own classes: models often call a block of theirs "Upsample" or "Linear".
+        if cls.__name__ in _MODULE_KINDS and cls.__module__.split(".")[0] in (
+            "torch",
+            "torchvision",
+        ):
             return _MODULE_KINDS[cls.__name__]
     return None
 
@@ -109,35 +114,13 @@ def _weight(args: tuple, kwargs: dict) -> torch.Tensor:
     return args[1] if len(args) > 1 else kwargs["weight"]
 
 
-def _channel_dim_after(
-    name: str, args: tuple, kwargs: dict, before: torch.Tensor, dim: int, after: torch.Tensor
-) -> int:
-    """Where the channels are after an operation, given they were at ``dim`` before it.
+def _module_config(module: nn.Module) -> str:
+    return repr([getattr(module, a, None) for a in ("stride", "padding", "dilation", "groups")])
 
-    Some models move them: ConvNeXt permutes to (batch, height, width, channels).
-    """
-    ndim = before.dim()
-    if name in _CONVOLUTIONS:
-        return 1
-    if name == "permute":
-        one_list = len(args) == 2 and not isinstance(args[1], int)
-        order = kwargs.get("dims") or (args[1] if one_list else args[1:])
-        return [d % ndim for d in order].index(dim)
-    if name in ("transpose", "swapaxes", "swapdims"):
-        first, second = (d % ndim for d in (*args[1:], *kwargs.values()))
-        return second if dim == first else first if dim == second else dim
-    if name in ("movedim", "moveaxis"):
-        given = (*args[1:], *kwargs.values())
-        moved, targets = ([d % ndim for d in ([v] if isinstance(v, int) else v)] for v in given)
-        order = [d for d in range(ndim) if d not in moved]
-        for target, source in sorted(zip(targets, moved, strict=True)):
-            order.insert(target, source)
-        return order.index(dim)
-    if after.dim() == ndim:
-        return dim
-    if dim == ndim - 1 and ndim > 2:  # channels were last, and stay last
-        return max(after.dim() - 1, 0)
-    return 1
+
+def _call_config(args: tuple, kwargs: dict) -> str:
+    named = sorted((k, v) for k, v in kwargs.items() if k not in ("input", "weight", "bias"))
+    return repr((args[3:], named))
 
 
 def _tensors(value: Any) -> Iterator[torch.Tensor]:
@@ -160,7 +143,8 @@ class _Recorder(TorchFunctionMode):
         self.nodes: list[Node] = []
         self.producer: dict[int, int] = {}  # id(tensor) -> id of the node that made it
         self.alive: list[torch.Tensor] = []  # stops Python from reusing those ids
-        self.channel_dim: dict[int, int] = {}  # id(tensor) -> where its channels are
+        self.axes: dict[int, axes.Axes] = {}  # id(tensor) -> what its dimensions hold
+        self.failed: tuple[str, list[tuple[int, ...]]] | None = None  # the operation that raised
         self.computed = False  # has the running layer made new values, or only rearranged?
         # The modules running now, outermost first: (path, module, shapes it was given).
         self.stack: list[tuple[str, nn.Module, list[tuple[int, ...]]]] = []
@@ -169,9 +153,12 @@ class _Recorder(TorchFunctionMode):
         self.paths: dict[nn.Module, list[str]] = {}
         for path, module in model.named_modules(remove_duplicate=False):
             self.paths.setdefault(module, []).append(path)
-        self.nodes.append(Node(0, "input", "input", "input", tuple(blank.shape), (), ""))
+        given = axes.usual(blank.dim())
+        self.nodes.append(
+            Node(0, "input", "input", "input", tuple(blank.shape), (), "", axes=given)
+        )
         self._remember(blank, 0)
-        self.channel_dim[id(blank)] = 1
+        self.axes[id(blank)] = given
 
     def attach(self) -> None:
         for module in self.paths:
@@ -183,12 +170,15 @@ class _Recorder(TorchFunctionMode):
             handle.remove()
 
     def location(self) -> str:
-        """Which module was running and what it was given, for error messages."""
-        if not self.stack:
-            return "the model"
-        path, module, shapes = self.stack[-1]
-        kind = type(module).__name__
-        where = f"'{path}' ({kind})" if path else kind
+        """Where the forward pass was and what it had been given, for error messages."""
+        where, shapes = "the model", []
+        if self.stack:
+            path, module, shapes = self.stack[-1]
+            kind = type(module).__name__
+            where = f"'{path}' ({kind})" if path else kind
+        if self.failed:
+            name, given = self.failed
+            return f"{name}() inside {where}, given shapes {', '.join(map(str, given))}"
         given = ", ".join(map(str, shapes))
         return f"{where}, which got input of shape {given}" if given else where
 
@@ -221,6 +211,7 @@ class _Recorder(TorchFunctionMode):
             # It only rearranged its input (Permute, ZeroPad2d...), so it is not a block.
             self._carry(_tensors((args, kwargs)), _tensors(output))
             return
+        convolves = kind in ("conv", "deconv")
         self._record(
             kind,
             path or type_name,
@@ -228,37 +219,71 @@ class _Recorder(TorchFunctionMode):
             _tensors((args, kwargs)),
             _tensors(output),
             path.rpartition(".")[0],
-            tuple(getattr(module, "kernel_size", ())) if kind in ("conv", "deconv") else (),
+            tuple(getattr(module, "kernel_size", ())) if convolves else (),
+            _module_config(module) if convolves else "",
         )
 
     def __torch_function__(self, func, types, args=(), kwargs=None):
         kwargs = kwargs or {}
         name = getattr(func, "__name__", "?")
-        result = func(*args, **kwargs)
+        if name == "__get__":  # reading a property: .mT transposes, .shape is of no interest
+            name = getattr(getattr(func, "__self__", None), "__name__", name)
+            if name not in _PASS_THROUGH:
+                return func(*args, **kwargs)
+        self.failed = None
+        try:
+            result = func(*args, **kwargs)
+        except Exception:
+            if not self.inside_layer:
+                self.failed = (name, [tuple(t.shape) for t in _tensors((args, kwargs))])
+            raise
         # Checked even inside layers: nn.Conv2d ends up calling conv2d here too.
         if name in _CONVOLUTIONS:
             self._require_batch(args, kwargs)
+        if name == "__setitem__" and not self.inside_layer:
+            self._write(*args)
         outputs = list(_tensors(result))
         if outputs:
-            self._follow_channels(name, args, kwargs, outputs)
+            self._follow_axes(name, args, kwargs, outputs)
             if not self.inside_layer:
                 self._function(name, args, kwargs, outputs)
             elif name not in _PASS_THROUGH:
                 self.computed = True
         return result
 
-    def _follow_channels(
+    def _follow_axes(
         self, name: str, args: tuple, kwargs: dict, outputs: list[torch.Tensor]
     ) -> None:
-        source = next((t for t in _tensors((args, kwargs)) if id(t) in self.channel_dim), None)
-        if source is None:
+        tracked = [t for t in _tensors((args, kwargs)) if id(t) in self.axes]
+        if not tracked:
             return
-        dim = self.channel_dim[id(source)]
-        for tensor in outputs:
-            self.channel_dim[id(tensor)] = _channel_dim_after(
-                name, args, kwargs, source, dim, tensor
+        for output in outputs:
+            source = tracked[0]
+            if output.dim() > source.dim() and not name.endswith("_as"):  # broadcasting
+                source = next((t for t in tracked if t.dim() == output.dim()), source)
+            other = self.axes.get(id(args[1])) if name in axes.PRODUCTS and len(args) > 1 else None
+            self.axes[id(output)] = axes.follow(
+                name,
+                args,
+                kwargs,
+                tuple(source.shape),
+                self.axes[id(source)],
+                tuple(output.shape),
+                other,
             )
-            self.alive.append(tensor)
+            self.alive.append(output)
+
+    def _write(self, target: torch.Tensor, index: Any, value: Any) -> None:
+        """``target[index] = value``: the target now also holds what made the value."""
+        if not isinstance(value, torch.Tensor) or id(value) not in self.producer:
+            return
+        if id(target) not in self.producer:  # a blank being filled in, such as zeros
+            self.axes[id(target)] = axes.usual(target.dim())
+            self._carry((value,), (target,))
+        elif self.producer[id(target)] != self.producer[id(value)]:
+            self._record(
+                "concat", "slice", "slice", (target, value), (target,), self._scope(), (), ""
+            )
 
     def _require_batch(self, args: tuple, kwargs: dict) -> None:
         """A convolution also accepts one image with no batch dimension, without complaint.
@@ -285,8 +310,10 @@ class _Recorder(TorchFunctionMode):
             self._carry(operands, outputs)
             return
         kind = _FUNCTION_KINDS.get(name, "other")
-        kernel = tuple(_weight(args, kwargs).shape[2:]) if name in _CONVOLUTIONS else ()
-        self._record(kind, name, name, operands, outputs, self._scope(), kernel)
+        convolves = name in _CONVOLUTIONS
+        kernel = tuple(_weight(args, kwargs).shape[2:]) if convolves else ()
+        config = _call_config(args, kwargs) if convolves else ""
+        self._record(kind, name, name, operands, outputs, self._scope(), kernel, config)
 
     def _record(
         self,
@@ -297,17 +324,34 @@ class _Recorder(TorchFunctionMode):
         outputs: Iterable[torch.Tensor],
         scope: str,
         kernel: tuple[int, ...],
+        config: str,
     ) -> None:
-        sources = self.sources(inputs)
+        given = list(inputs)
+        sources = self.sources(given)
         results = list(outputs)
         if not sources or not results:
             return
-        shape = tuple(results[0].shape)
-        dim = self.channel_dim.get(id(results[0]), 1)
-        node = Node(len(self.nodes), kind, name, type_name, shape, sources, scope, kernel, dim)
+        first = results[0]
+        node = Node(
+            len(self.nodes),
+            kind,
+            name,
+            type_name,
+            tuple(first.shape),
+            sources,
+            scope,
+            kernel,
+            config,
+            self.axes.get(id(first)) or axes.usual(first.dim()),
+        )
         self.nodes.append(node)
         for tensor in results:
             self._remember(tensor, node.id)
+            # Changed in place through a view, as in x[:, :4].add_(y): x has changed too.
+            if any(tensor is t for t in given):
+                base = tensor._base
+                if base is not None and id(base) in self.producer:
+                    self._remember(base, node.id)
 
     def sources(self, tensors: Iterable[torch.Tensor]) -> tuple[int, ...]:
         """Ids of the nodes that made these tensors, without repeats."""
@@ -334,6 +378,14 @@ def _blank_input(model: nn.Module, input_size: tuple[int, ...]) -> torch.Tensor:
     return torch.zeros(1, *input_size, device=weight.device, dtype=dtype)
 
 
+def _restore(buffers: list[tuple[torch.Tensor, torch.Tensor]]) -> None:
+    """Put back any buffer the forward pass wrote to: batch_norm(training=True) ignores eval."""
+    with torch.no_grad():
+        for buffer, before in buffers:
+            if buffer.shape == before.shape and not torch.equal(buffer, before):
+                buffer.copy_(before)
+
+
 def trace(model: nn.Module, input_size: tuple[int, ...]) -> Graph:
     """Run one blank input of shape ``(1, *input_size)`` through the model and record it.
 
@@ -343,12 +395,18 @@ def trace(model: nn.Module, input_size: tuple[int, ...]) -> Graph:
     Raises:
         TraceError: the forward pass failed, or the output can't be followed to the input.
     """
+    model = getattr(model, "_orig_mod", model)  # a torch.compile wrapper: draw what it wraps
     weights = itertools.chain(model.parameters(), model.buffers())
     if any(isinstance(w, UninitializedParameter | UninitializedBuffer) for w in weights):
         model = copy.deepcopy(model)  # lazy layers create weights on first use: use a copy
     blank = _blank_input(model, input_size)
     recorder = _Recorder(model, blank)
     modes = {module: module.training for module in model.modules()}
+    buffers = [
+        (b, b.detach().clone())
+        for b in model.buffers()
+        if not isinstance(b, UninitializedBuffer) and not b.is_meta
+    ]
     try:
         recorder.attach()
         # Set the flag directly, so a model's own train() override never runs.
@@ -369,6 +427,7 @@ def trace(model: nn.Module, input_size: tuple[int, ...]) -> Graph:
         recorder.detach()
         for module, training in modes.items():
             module.training = training
+        _restore(buffers)
     outputs = recorder.sources(_tensors(result))
     if not outputs:
         raise TraceError(

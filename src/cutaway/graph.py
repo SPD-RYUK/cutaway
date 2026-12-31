@@ -33,7 +33,8 @@ class Node:
     inputs: tuple[int, ...]  # ids of the nodes that fed this one
     scope: str  # enclosing module path, "" at top level
     kernel: tuple[int, ...] = ()  # filter size of a convolution, e.g. (3, 3)
-    channel_dim: int = 1  # which entry of shape counts the channels
+    config: str = ""  # a convolution's stride, padding, dilation and groups
+    axes: tuple[str, ...] = ()  # what each entry of shape holds, see cutaway.axes
 
 
 @dataclass(frozen=True)

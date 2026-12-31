@@ -5,12 +5,14 @@ import xml.etree.ElementTree as ET
 
 import pytest
 import resvg_py
-from models import FunctionalRelu, TinyCNN, TinyUNet
+from models import FunctionalRelu, TinyCNN, TinyUNet, Towers
 from torch import nn
-from torchvision.models import resnet18, vgg16
+from torchvision.models import inception_v3, resnet18, vgg16
 
 from cutaway import draw
+from cutaway.group import group
 from cutaway.style import FILL, relative_luminance
+from cutaway.trace import trace
 
 SVG = "{http://www.w3.org/2000/svg}"
 
@@ -123,3 +125,40 @@ def test_an_activation_has_one_name_however_it_is_called():
     model = nn.Sequential(nn.Conv2d(3, 8, 3), nn.ReLU(), FunctionalRelu())
     texts = texts_of(draw(model, (3, 8, 8)).svg)
     assert "ReLU" in texts and not any("relu" in t for t in texts)
+
+
+def test_the_number_under_each_box_is_its_channel_count(resnet_figure):
+    d = group(trace(resnet18(), (3, 224, 224)))
+    under_boxes = [
+        content
+        for element, content in text_elements(ET.fromstring(resnet_figure.svg))
+        if element.get("font-size") == "11" and element.get("text-anchor") == "middle"
+    ]
+    assert under_boxes == [str(b.channels) for b in d.blocks if b.kind not in ("add", "multiply")]
+
+
+def shortcut_labels(root):
+    """(element, text) of the labels written on shortcuts."""
+    return [
+        (element, content)
+        for element, content in text_elements(root)
+        if element.get("font-size") == "10.5" and " " in content
+    ]
+
+
+def test_a_long_shortcut_gets_a_short_label_that_stays_on_the_page():
+    root = ET.fromstring(draw(Towers(), (3, 8, 8)).svg)
+    width = float(root.attrib["width"])
+    (label,) = shortcut_labels(root)
+    x, half = float(label[0].attrib["x"]), 2.75 * len(label[1])
+    assert len(label[1]) <= 48 and half <= x <= width - half, label[1]
+
+
+def test_shortcut_labels_do_not_overlap():
+    figure = draw(inception_v3(weights=None, init_weights=True), (3, 299, 299))
+    labels = [
+        (float(e.attrib["y"]), float(e.attrib["x"]), 2.75 * len(c), c)
+        for e, c in shortcut_labels(ET.fromstring(figure.svg))
+    ]
+    for (y1, x1, half1, a), (y2, x2, half2, b) in itertools.combinations(labels, 2):
+        assert y1 != y2 or abs(x1 - x2) >= half1 + half2, (a, b)

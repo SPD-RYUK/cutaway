@@ -53,7 +53,7 @@ In a Jupyter notebook, `figure` shows itself.
 | Number under a box | Channels |
 | Tilted number | Image size, written once per stage |
 | ⊕, ‖ in a circle, ⊗ | Add, concatenate, multiply |
-| Line over the top | A shortcut; its label says what the data passes through |
+| Line over the top | A shortcut; its label says what the data passes through (long routes are summarised) |
 | Bracket with ×2, ×3... | Those blocks repeat that many times |
 | Dashed grey box | A layer cutaway doesn't know, labelled with its type |
 
@@ -69,10 +69,10 @@ See the [gallery](docs/gallery/) (open `docs/gallery/index.html` in a browser).
 - Made for CNNs. Transformers aren't supported.
 - Densely connected networks are too large to read: DenseNet-121 draws 189 blocks.
 - A model with several outputs shows the path to one of them, with a warning.
-- An activation applied after an add or multiply (as in ResNet) isn't shown.
-- Channel counts are read from tensor shapes. cutaway follows `permute`, `transpose` and
-  `movedim`, but code that moves channels in other ways (matrix products, `einsum`) can be
-  labelled wrongly.
+- An activation applied after an add, concatenate or multiply (as in ResNet) isn't shown.
+- cutaway follows which dimension holds the channels through reshapes, `permute`,
+  `squeeze`, averaging and matrix products. Code that rearranges values with `einsum` can
+  still be labelled wrongly.
 - PNG export needs at least one font installed, and stops with an error if there is none.
 
 ## How it works
@@ -82,10 +82,11 @@ Four steps, each in its own file under `src/cutaway/`:
 1. **Trace** (`trace.py`). Run the model once on an all-zero input. Module hooks report each
    layer, and a `TorchFunctionMode` reports the operations that aren't layers, such as
    `out += identity`. The result is a graph: every step, its output shape and what fed it.
-   This is the only step that uses PyTorch.
+   `axes.py` keeps track of which dimension holds the channels. This is the only step that
+   uses PyTorch.
 2. **Group** (`group.py`). Fold normalization and activations into the layer before them.
-   The longest path from input to output becomes the main line, and other routes into it
-   become shortcuts. Neighbouring blocks of the same image size form a stage. Identical
+   The longest path from input to output becomes the main line (avoiding side routes that
+   shrink the image to 1×1), and other routes into it become shortcuts. Neighbouring blocks of the same image size form a stage. Identical
    modules in a row collapse into one, marked ×N.
 3. **Lay out** (`layout.py`). Size each block on a log scale (channels set the width, image
    size sets the height and depth), place the blocks left to right and route shortcuts above.

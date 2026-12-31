@@ -14,9 +14,11 @@ import warnings
 from collections import Counter
 from dataclasses import dataclass, replace
 
+from cutaway.axes import CHANNEL, SPACE, SUB
 from cutaway.graph import Graph, Kind, Node
 
 _FOLDS_BACK = ("norm", "act", "dropout")
+_LABEL_LIMIT = 48  # characters a shortcut label may have before it is summarised
 
 
 @dataclass(frozen=True)
@@ -98,13 +100,19 @@ def _fold(graph: Graph) -> tuple[list[_Draft], dict[int, int]]:
 
 
 def _main_path(drafts: list[_Draft], ends: list[int]) -> list[int]:
-    """The longest route from the input to one of the outputs, counted in blocks then steps."""
-    length: list[tuple[int, int]] = []
+    """The route from the input to one of the outputs that the diagram runs along.
+
+    It passes as few blocks shrunk to 1×1 as it can, so that a squeeze-and-excite branch
+    stays a side route. Otherwise it is the longest, counted in blocks and then steps.
+    """
+    length: list[tuple[int, int, int]] = []  # (-shrunk blocks, blocks, steps)
     previous: list[int | None] = []
     for draft in drafts:  # drafts only ever feed later drafts
         best = max(draft.preds, key=lambda p: length[p], default=None)
-        blocks, steps = (0, 0) if best is None else length[best]
-        length.append((blocks + 1, steps + len(draft.steps)))
+        shrunk, blocks, steps = (0, 0, 0) if best is None else length[best]
+        size = _size(draft.head)
+        shrunk -= bool(size) and all(n == 1 for n in size)
+        length.append((shrunk, blocks + 1, steps + len(draft.steps)))
         previous.append(best)
     path = [max(ends, key=lambda end: length[end])]
     while (before := previous[path[-1]]) is not None:
@@ -113,12 +121,15 @@ def _main_path(drafts: list[_Draft], ends: list[int]) -> list[int]:
 
 
 def _channels(node: Node) -> int:
-    return node.shape[node.channel_dim] if len(node.shape) > 1 else 1
+    """How many features there are at each position; 1 if they were averaged away."""
+    return math.prod(
+        n for n, axis in zip(node.shape, node.axes, strict=True) if axis in (CHANNEL, SUB)
+    )
 
 
 def _size(node: Node) -> tuple[int, ...]:
-    """The spatial size: every dimension except the batch and the channels."""
-    return tuple(d for i, d in enumerate(node.shape) if i not in (0, node.channel_dim))
+    """The spatial size, such as height and width."""
+    return tuple(n for n, axis in zip(node.shape, node.axes, strict=True) if axis == SPACE)
 
 
 def _describe(node: Node) -> str:
@@ -128,6 +139,24 @@ def _describe(node: Node) -> str:
     if node.kind == "linear":
         return f"linear, {_channels(node)}"
     return node.type_name if node.kind == "other" else node.kind
+
+
+def _branch_label(drafts: list[_Draft], branch: set[int]) -> str:
+    """What a side route passes through, short enough to write on its arc."""
+    if not branch:
+        return ""
+    order = sorted(branch)
+    chain = not branch.intersection(drafts[order[0]].preds) and all(
+        branch.intersection(drafts[b].preds) == {a} for a, b in itertools.pairwise(order)
+    )
+    parts = []
+    for text, run in itertools.groupby(_describe(drafts[i].head) for i in order):
+        count = len(list(run))
+        parts.append(f"{text} (×{count})" if count > 1 else text)
+    label = (" → " if chain else "; ").join(parts)  # an arrow would claim a sequence
+    if len(label) <= _LABEL_LIMIT:
+        return label
+    return f"{len(order)} steps, ending in {parts[-1]}"
 
 
 def _shortcuts(drafts: list[_Draft], path: list[int]) -> tuple[list[Link], set[int]]:
@@ -154,9 +183,9 @@ def _shortcuts(drafts: list[_Draft], path: list[int]) -> tuple[list[Link], set[i
                     branch.add(current)
                     queue += drafts[current].preds
             shown |= branch
-            label = " → ".join(_describe(drafts[i].head) for i in sorted(branch))
+            label = _branch_label(drafts, branch)
             links += [Link(source, target, label) for source in sorted(sources)]
-    return list(dict.fromkeys(links)), shown
+    return links, shown  # identical parallel branches each keep their own link
 
 
 def _module(node: Node) -> str:
@@ -209,23 +238,26 @@ def _signature(
     before = blocks[start - 1]
     steps = tuple(
         tuple(
-            (graph.nodes[i].type_name, graph.nodes[i].shape, graph.nodes[i].kernel)
-            for i in blocks[index].node_ids
+            (n.type_name, n.shape, n.kernel, n.config)
+            for n in (graph.nodes[i] for i in blocks[index].node_ids)
         )
         for index in instance
     )
-    incoming = frozenset(
-        (link.source - start, link.target - start, link.label)
-        for link in links
-        if link.target in instance
+    incoming = tuple(  # not a set: two identical branches differ from one
+        sorted(
+            (link.source - start, link.target - start, link.label)
+            for link in links
+            if link.target in instance
+        )
     )
     return (before.channels, before.size), steps, incoming
 
 
 def _collapse(
-    blocks: list[Block], links: list[Link], scopes: list[list[str]], graph: Graph
-) -> tuple[list[Block], list[Link]]:
+    blocks: list[Block], links: list[Link], heads: list[Node], graph: Graph
+) -> tuple[list[Block], list[Link], list[Node]]:
     """Draw identical sibling modules in a row once, working from the innermost outwards."""
+    scopes = [head.scope.split(".") if head.scope else [] for head in heads]
     for depth in range(max(map(len, scopes)), 0, -1):
         runs = [
             (module, list(run))
@@ -263,17 +295,15 @@ def _collapse(
             at += len(members)
         kept = [i for i in range(len(blocks)) if i not in stands_for]
         new_index = {old: new for new, old in enumerate(kept)}
-        links = list(
-            dict.fromkeys(
-                Link(
-                    new_index[stands_for.get(link.source, link.source)],
-                    new_index[link.target],
-                    link.label,
-                )
-                for link in links
-                if link.target not in stands_for
+        links = [
+            Link(
+                new_index[stands_for.get(link.source, link.source)],
+                new_index[link.target],
+                link.label,
             )
-        )
+            for link in links
+            if link.target not in stands_for
+        ]
         blocks = [
             replace(blocks[i], repeat=repeats[i][0], unit=repeats[i][1])
             if i in repeats
@@ -281,7 +311,8 @@ def _collapse(
             for i in kept
         ]
         scopes = [scopes[i] for i in kept]
-    return blocks, links
+        heads = [heads[i] for i in kept]
+    return blocks, links, heads
 
 
 def group(graph: Graph, *, collapse: bool = True) -> Diagram:
@@ -310,12 +341,13 @@ def group(graph: Graph, *, collapse: bool = True) -> Diagram:
                 (s.type_name for s in drafts[i].steps if s.kind == "act" and s is not head), None
             ),
             repeat=1,
-            stage=stage,
+            stage="",
             node_ids=tuple(sorted(step.id for step in drafts[i].steps)),
         )
-        for i, head, stage in zip(path, heads, _stage_names(heads), strict=True)
+        for i, head in zip(path, heads, strict=True)
     ]
     if collapse:
-        scopes = [head.scope.split(".") if head.scope else [] for head in heads]
-        blocks, links = _collapse(blocks, links, scopes, graph)
+        blocks, links, heads = _collapse(blocks, links, heads, graph)
+    # Stages are named last, so that their numbers count only what is drawn.
+    blocks = [replace(b, stage=s) for b, s in zip(blocks, _stage_names(heads), strict=True)]
     return Diagram(tuple(blocks), tuple(sorted(links, key=lambda x: (x.target, x.source))))

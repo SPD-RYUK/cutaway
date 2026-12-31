@@ -164,3 +164,177 @@ class FunctionalRelu(nn.Module):
 
     def forward(self, x):
         return nn.functional.relu(self.conv(x))
+
+
+class SqueezeThenLinear(nn.Module):
+    """Drops the 1x1 size after global pooling with squeeze(), which also drops a batch of one."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(3, 16, 3)
+        self.fc = nn.Linear(16, 10)
+
+    def forward(self, x):
+        x = nn.functional.adaptive_avg_pool2d(self.conv(x), 1)
+        return self.fc(torch.squeeze(x))
+
+
+class ViewThenLinear(SqueezeThenLinear):
+    """Flattens everything, batch included."""
+
+    def forward(self, x):
+        x = nn.functional.adaptive_avg_pool2d(self.conv(x), 1)
+        return self.fc(x.view(-1))
+
+
+class SequenceFirst(nn.Module):
+    """Hands a linear layer a (length, batch, channels) tensor, as recurrent code does."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv1d(3, 8, 3)
+        self.fc = nn.Linear(8, 16)
+
+    def forward(self, x):
+        return self.fc(self.conv(x).permute(2, 0, 1))
+
+
+class Tokens(nn.Module):
+    """Turns an image into a list of positions with .mT, then works on the channels."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(3, 8, 3)
+        self.fc = nn.Linear(8, 16)
+
+    def forward(self, x):
+        return self.fc(self.conv(x).flatten(2).mT)
+
+
+class ParallelBranches(nn.Module):
+    """Four identical convolutions side by side."""
+
+    def __init__(self):
+        super().__init__()
+        self.stem = nn.Conv2d(3, 8, 3, padding=1)
+        self.branches = nn.ModuleList([nn.Conv2d(8, 4, 3, padding=1) for _ in range(4)])
+
+    def forward(self, x):
+        x = self.stem(x)
+        return torch.cat([branch(x) for branch in self.branches], dim=1)
+
+
+class PartialConv(nn.Module):
+    """Convolves half of the channels and writes the result back into a slice."""
+
+    def __init__(self, in_place):
+        super().__init__()
+        self.in_place = in_place
+        self.stem = nn.Conv2d(3, 8, 3, padding=1)
+        self.conv = nn.Conv2d(4, 4, 3, padding=1)
+        self.head = nn.Conv2d(8, 2, 1)
+
+    def forward(self, x):
+        x = self.stem(x).clone()
+        if self.in_place:
+            x[:, :4].add_(self.conv(x[:, :4]))
+        else:
+            x[:, :4] = self.conv(x[:, :4])
+        return self.head(x)
+
+
+class SqueezeExcite(nn.Module):
+    """Scales each channel by a weight worked out from the whole image."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(8, 8, 3, padding=1)
+        self.reduce = nn.Conv2d(8, 2, 1)
+        self.expand = nn.Conv2d(2, 8, 1)
+
+    def forward(self, x):
+        x = self.conv(x)
+        weights = nn.functional.adaptive_avg_pool2d(x, 1)
+        weights = self.expand(nn.functional.relu(self.reduce(weights)))
+        return x * torch.sigmoid(weights)
+
+
+class Dilated(nn.Module):
+    """A dilated convolution block, as in temporal convolution networks."""
+
+    def __init__(self, dilation, *, functional=False):
+        super().__init__()
+        self.dilation = dilation
+        self.conv = nn.Conv1d(4, 4, 3, padding=dilation, dilation=dilation)
+        self.relu = nn.ReLU()
+        self.functional = functional
+
+    def forward(self, x):
+        if not self.functional:
+            return self.relu(self.conv(x))
+        d = self.dilation
+        return self.relu(nn.functional.conv1d(x, self.conv.weight, padding=d, dilation=d))
+
+
+class Hourglass(nn.Module):
+    """Halves the size, convolves and doubles it again."""
+
+    def __init__(self):
+        super().__init__()
+        self.down = nn.MaxPool2d(2)
+        self.conv = nn.Conv2d(4, 4, 3, padding=1)
+        self.up = nn.Upsample(scale_factor=2)
+
+    def forward(self, x):
+        return self.up(self.conv(self.down(x)))
+
+
+class SplitBranch(nn.Module):
+    """A side branch that itself splits in two, beside a longer main line."""
+
+    def __init__(self):
+        super().__init__()
+        self.stem = nn.Conv2d(3, 8, 3, padding=1)
+        self.deep = nn.Sequential(*[nn.Conv2d(8, 8, 3, padding=1) for _ in range(5)])
+        self.first = nn.Conv2d(8, 4, 1)
+        self.left = nn.Conv2d(4, 4, (1, 3), padding=(0, 1))
+        self.right = nn.Conv2d(4, 4, (3, 1), padding=(1, 0))
+
+    def forward(self, x):
+        x = self.stem(x)
+        side = self.first(x)
+        side = torch.cat([self.left(side), self.right(side)], dim=1)
+        return torch.cat([self.deep(x), side], dim=1)
+
+
+class Towers(nn.Module):
+    """Two deep encoders side by side, joined at the end."""
+
+    def __init__(self):
+        super().__init__()
+        self.first, self.second = (
+            nn.Sequential(
+                nn.Conv2d(3, 16, 3, padding=1),
+                *[nn.Conv2d(16, 16, 3, padding=1) for _ in range(8)],
+            )
+            for _ in range(2)
+        )
+
+    def forward(self, x):
+        return torch.cat([self.first(x), self.second(x)], dim=1)
+
+
+class AlwaysUpdates(nn.Module):
+    """Calls batch_norm with training=True, which updates the statistics even in eval mode."""
+
+    mean: torch.Tensor
+    var: torch.Tensor
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(3, 4, 3)
+        self.register_buffer("mean", torch.zeros(4))
+        self.register_buffer("var", torch.ones(4))
+
+    def forward(self, x):
+        return nn.functional.batch_norm(self.conv(x), self.mean, self.var, training=True)

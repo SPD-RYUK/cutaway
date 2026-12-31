@@ -1,6 +1,8 @@
+from typing import cast
+
 import pytest
 import torch
-from models import HandWrittenConv, Residual, TinyCNN, TinyUNet, Wrapped
+from models import AlwaysUpdates, HandWrittenConv, Residual, TinyCNN, TinyUNet, Wrapped
 from torch import nn
 
 from cutaway import TraceError
@@ -104,3 +106,51 @@ def test_model_is_left_as_it_was_after_a_failed_trace():
         trace(model, (1, 32, 32))
     assert model.training
     assert all(not m._forward_hooks and not m._forward_pre_hooks for m in model.modules())
+
+
+class Upsample(nn.Module):
+    """The same name as torch's layer, as many U-Nets use for a block with a convolution."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(8, 4, 3, padding=1)
+
+    def forward(self, x):
+        return self.conv(nn.functional.interpolate(x, scale_factor=2))
+
+
+class Linear(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.convs = nn.Sequential(nn.Conv2d(8, 8, 1), nn.Conv2d(8, 4, 1))
+
+    def forward(self, x):
+        return self.convs(x)
+
+
+class Softmax(Linear):
+    pass
+
+
+@pytest.mark.parametrize(("block", "convolutions"), [(Upsample, 2), (Linear, 3), (Softmax, 3)])
+def test_a_custom_module_named_like_a_torch_layer_is_opened(block, convolutions):
+    model = nn.Sequential(nn.Conv2d(3, 8, 3, padding=1), block())
+    graph = trace(model, (3, 8, 8))
+    assert sum(n.kind == "conv" for n in graph.nodes) == convolutions
+
+
+def test_a_failing_operation_is_named_with_the_shapes_it_got():
+    with pytest.raises(TraceError, match=r"cat\(\).*\(1, 8, 33, 33\), \(1, 8, 32, 32\)"):
+        trace(TinyUNet(), (1, 33, 33))
+
+
+def test_a_compiled_model_can_be_drawn():
+    wrapper = cast(nn.Module, torch.compile(TinyCNN()))
+    compiled = trace(wrapper, (3, 32, 32))
+    assert [n.name for n in compiled.nodes] == [n.name for n in trace(TinyCNN(), (3, 32, 32)).nodes]
+
+
+def test_buffers_are_restored_even_if_forward_insists_on_updating_them():
+    model = AlwaysUpdates()
+    trace(model, (3, 8, 8))
+    assert torch.equal(model.mean, torch.zeros(4)) and torch.equal(model.var, torch.ones(4))
