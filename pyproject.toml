@@ -1,0 +1,34 @@
+[project]
+name = "cutaway"
+version = "0.1.0"
+description = "Draw a PyTorch CNN as a 3D architecture diagram"
+requires-python = ">=3.10"
+dependencies = [
+    "resvg-py>=0.2",
+    "torch>=2.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+    "torchvision",
+    "ty",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "UP"]
+
+[tool.ty.environment]
+extra-paths = ["tests"]
