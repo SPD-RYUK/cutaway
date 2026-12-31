@@ -1,11 +1,20 @@
 [project]
 name = "cutaway"
 version = "0.1.0"
-description = "Draw a PyTorch CNN as a 3D architecture diagram"
+description = "Draw a PyTorch CNN as a 3D diagram with one line of code"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Saatvik P Dixit" }]
+keywords = ["pytorch", "deep-learning", "neural-networks", "visualization", "diagram", "tikz"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Education",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
 requires-python = ">=3.10"
 dependencies = [
     "resvg-py>=0.2",
@@ -26,6 +35,16 @@ dev = [
     "torchvision",
     "ty",
 ]
+
+# Linux developers and CI get the small CPU build of PyTorch. Installing cutaway is unaffected.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
