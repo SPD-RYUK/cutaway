@@ -14,6 +14,7 @@ This is the only module in cutaway that imports torch.
 
 import copy
 import itertools
+import numbers
 from collections.abc import Iterable, Iterator
 from typing import Any
 
@@ -378,6 +379,18 @@ def _blank_input(model: nn.Module, input_size: tuple[int, ...]) -> torch.Tensor:
     return torch.zeros(1, *input_size, device=weight.device, dtype=dtype)
 
 
+def _require_shape(input_size: object) -> None:
+    if not (
+        isinstance(input_size, tuple | list)
+        and input_size
+        and all(isinstance(n, numbers.Integral) and n > 0 for n in input_size)
+    ):
+        raise TraceError(
+            "input_size should be the shape of one input without the batch size, such as "
+            f"(3, 224, 224) for a colour image. Got {input_size!r}."
+        )
+
+
 def _restore(buffers: list[tuple[torch.Tensor, torch.Tensor]]) -> None:
     """Put back any buffer the forward pass wrote to: batch_norm(training=True) ignores eval."""
     with torch.no_grad():
@@ -395,6 +408,7 @@ def trace(model: nn.Module, input_size: tuple[int, ...]) -> Graph:
     Raises:
         TraceError: the forward pass failed, or the output can't be followed to the input.
     """
+    _require_shape(input_size)
     model = getattr(model, "_orig_mod", model)  # a torch.compile wrapper: draw what it wraps
     weights = itertools.chain(model.parameters(), model.buffers())
     if any(isinstance(w, UninitializedParameter | UninitializedBuffer) for w in weights):

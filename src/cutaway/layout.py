@@ -84,6 +84,14 @@ def _size(block: Block) -> tuple[float, float, float]:
     return _scale(block.channels, *_WIDTH), _scale(tall, *_EXTENT), _scale(deep, *_EXTENT)
 
 
+def _label_width(block: Block) -> float:
+    """Room for text under a block that may be wider than the box: a type, or activations."""
+    lines = [block.label] if block.kind == "other" else []
+    if block.activation and " + " in block.activation:
+        lines.append(block.activation)
+    return max(map(len, lines), default=0) * _CHARACTER
+
+
 def _top(box: Box, side: int) -> Point:
     """The middle of a box's top face, nudged right (side=1) or left (side=-1).
 
@@ -129,9 +137,8 @@ def layout(diagram: Diagram) -> Scene:
         members = []  # (block index, box size, extra room on each side)
         for index, block in run:
             size = _size(block)
-            # An unknown layer is labelled with its type, which may be wider than its box.
-            label = len(block.label) * _CHARACTER if block.kind == "other" else 0
-            members.append((index, size, max(0, (label - size[0] - size[2] * SKEW - _GAP) / 2)))
+            extra = max(0, (_label_width(block) - size[0] - size[2] * SKEW - _GAP) / 2)
+            members.append((index, size, extra))
         span = sum(w + d * SKEW + 2 * extra for _, (w, _, d), extra in members)
         span += _GAP * (len(members) - 1)
         padding = max(0, (len(name) * _CHARACTER - span) / 2)  # a long name needs more room

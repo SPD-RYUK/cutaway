@@ -338,3 +338,28 @@ class AlwaysUpdates(nn.Module):
 
     def forward(self, x):
         return nn.functional.batch_norm(self.conv(x), self.mean, self.var, training=True)
+
+
+class ShrinkingShortcut(nn.Module):
+    """A CIFAR ResNet "option A" block: the shortcut skips pixels and pads channels."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv1 = nn.Conv2d(16, 32, 3, stride=2, padding=1)
+        self.conv2 = nn.Conv2d(32, 32, 3, padding=1)
+
+    def forward(self, x):
+        out = self.conv2(nn.functional.relu(self.conv1(x)))
+        identity = nn.functional.pad(x[:, :, ::2, ::2], (0, 0, 0, 0, 8, 8))
+        return out + identity
+
+
+class AddBack(nn.Module):
+    """A convolution whose input is added back to its output."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(8, 8, 3, padding=1)
+
+    def forward(self, x):
+        return x + self.conv(x)

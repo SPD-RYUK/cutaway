@@ -1,6 +1,9 @@
+from collections import OrderedDict
+
 import pytest
 import torch
 from models import (
+    AddBack,
     ChannelsLast,
     Dilated,
     Hourglass,
@@ -8,6 +11,7 @@ from models import (
     PartialConv,
     Residual,
     SequenceFirst,
+    ShrinkingShortcut,
     SkipTower,
     SplitBranch,
     SqueezeExcite,
@@ -331,3 +335,40 @@ def test_modules_that_differ_only_in_dilation_do_not_collapse(functional):
 def test_a_branch_that_splits_is_not_written_as_a_sequence():
     (link,) = diagram(SplitBranch(), (3, 8, 8)).shortcuts
     assert "→" not in link.label and link.label.count("conv") == 3
+
+
+def test_a_shortcut_that_changes_shape_says_so():
+    model = nn.Sequential(nn.Conv2d(3, 16, 3, padding=1), ShrinkingShortcut())
+    (link,) = diagram(model, (3, 32, 32)).shortcuts
+    assert link.label == "16×32×32 → 32×16×16"
+
+
+def test_a_norm_that_starts_the_next_module_does_not_stop_a_repeat():
+    stage = nn.Sequential(AddBack(), AddBack(), AddBack())
+    downsample = nn.Sequential(nn.GroupNorm(1, 8), nn.Conv2d(8, 16, 2, stride=2))
+    model = nn.Sequential(nn.Conv2d(3, 8, 3, padding=1), stage, downsample)
+    d = diagram(model, (3, 8, 8))
+    assert [(b.kind, b.repeat) for b in d.blocks[2:4]] == [("conv", 3), ("add", 3)]
+
+
+def test_convnext_stages_collapse_completely():
+    d = diagram(convnext_tiny())
+    # ConvNeXt-Tiny is built from stages of 3, 3, 9 and 3 blocks.
+    assert [b.repeat for b in d.blocks if b.kind == "add"] == [3, 3, 9, 3]
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [lambda model: nn.Sequential(OrderedDict(backbone=model)), nn.DataParallel],
+    ids=["inside-a-module", "DataParallel"],
+)
+def test_a_wrapped_model_keeps_its_stage_names(wrap):
+    names = stage_names(diagram(wrap(resnet18())))
+    assert names == ["input", "conv1", "layer1", "layer2", "layer3", "layer4", "avgpool", "fc"]
+
+
+def test_a_module_that_another_stage_also_sits_in_names_neither():
+    backbone = nn.Sequential(nn.Conv2d(3, 8, 3, padding=1), nn.MaxPool2d(2))
+    backbone.add_module("tail", nn.Conv2d(8, 8, 3, padding=1))
+    model = nn.Sequential(OrderedDict(backbone=backbone))
+    assert stage_names(diagram(model, (3, 8, 8))) == ["stage 1", "tail"]

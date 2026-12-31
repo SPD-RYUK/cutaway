@@ -88,9 +88,17 @@ def _arrowhead(tip: Point, *, down: bool) -> Polygon:
     return Polygon((tip, *wings), LINE, outline=None)
 
 
-def _circle(kind: Kind, cx: float, cy: float, r: float) -> Iterator[Shape]:
+def _activations(block: Block) -> list[str]:
+    return [activation_name(a) for a in block.activation.split(" + ")] if block.activation else []
+
+
+def _circle(
+    kind: Kind, cx: float, cy: float, r: float, *, activated: bool = False
+) -> Iterator[Shape]:
     """A white ring with + for add, × for multiply and two bars for concatenate."""
     yield Circle((cx, cy), r, FILL[kind], outline="#000000", width=1.3)
+    if activated:  # followed by an activation: a ring of its color inside the black one
+        yield Circle((cx, cy), r - 2.2, FILL[kind], outline=FILL["act"], width=2.2)
     s = r * 0.55
     if kind == "add":
         strokes = (((cx - s, cy), (cx + s, cy)), ((cx, cy - s), (cx, cy + s)))
@@ -106,7 +114,8 @@ def _circle(kind: Kind, cx: float, cy: float, r: float) -> Iterator[Shape]:
 def _box(block: Block, box: Box) -> Iterator[Shape]:
     if block.kind in _MERGES:
         center = (box.x + box.width / 2, box.y + box.height / 2)
-        yield from _circle(block.kind, *center, box.width / 2)
+        activated = block.activation is not None
+        yield from _circle(block.kind, *center, box.width / 2, activated=activated)
         return
     fill = FILL[block.kind]
     dashed = block.kind == "other"
@@ -169,14 +178,29 @@ def _repeat_groups(
         repeat = diagram.blocks[run[0].block].repeat
         if unit and repeat > 1:
             right = run[-1].x + run[-1].width + run[-1].depth * SKEW
-            yield run[0].x, right, max(b.y + b.height for b in run) + 34, repeat
+            yield run[0].x, right, max(_bracket_line(diagram, b) for b in run), repeat
+
+
+def _bracket_line(diagram: Diagram, box: Box) -> float:
+    """Where a bracket under this box can go: clear of the lines of text written there."""
+    lines = len(_under(diagram.blocks[box.block]))
+    return box.y + box.height + max(34, 14 + 12 * lines)
+
+
+def _under(block: Block) -> list[str]:
+    """The lines written under a block."""
+    lines = [] if block.kind in ("add", "multiply") else [str(block.channels)]  # unchanged
+    if block.kind == "other":
+        lines.append(block.label)
+    activations = _activations(block)
+    if len(activations) > 1:  # one band can't say which, so write them
+        lines.append(" + ".join(activations))
+    return lines
 
 
 def _stage_line(diagram: Diagram, boxes: Sequence[Box]) -> float:
     """Where the stage names go: just under the lowest label or bracket."""
-    labels = [
-        b.y + b.height + (26 if diagram.blocks[b.block].kind == "other" else 14) for b in boxes
-    ]
+    labels = [b.y + b.height + 2 + 12 * max(1, len(_under(diagram.blocks[b.block]))) for b in boxes]
     brackets = [y + 13 for _, _, y, _ in _repeat_groups(diagram, boxes)]
     return max(labels + brackets) + 26
 
@@ -184,13 +208,10 @@ def _stage_line(diagram: Diagram, boxes: Sequence[Box]) -> float:
 def _labels(diagram: Diagram, scene: Scene) -> Iterator[Shape]:
     boxes = scene.boxes
     for box in boxes:
-        block = diagram.blocks[box.block]
-        under = box.y + box.height + 14
         middle = box.x + box.width / 2
-        if block.kind not in ("add", "multiply"):  # they keep the channel count
-            yield Label((middle, under), str(block.channels))
-        if block.kind == "other":
-            yield Label((middle, under + 12), block.label, size=10)
+        for line, content in enumerate(_under(diagram.blocks[box.block])):
+            size = 11 if content.isdigit() else 10
+            yield Label((middle, box.y + box.height + 14 + 12 * line), content, size=size)
     yield from _size_labels(diagram, boxes)
     for left, right, y, repeat in _repeat_groups(diagram, boxes):
         yield Line(((left, y - 5), (left, y), (right, y), (right, y - 5)), color=INK)
@@ -205,9 +226,7 @@ def _legend_entries(diagram: Diagram) -> list[tuple[Kind, str]]:
     entries: dict[tuple[Kind, str], None] = dict.fromkeys(
         (block.kind, _LEGEND_NAMES[block.kind]) for block in diagram.blocks if block.kind != "input"
     )
-    activations = dict.fromkeys(
-        activation_name(b.activation) for b in diagram.blocks if b.activation
-    )
+    activations = dict.fromkeys(a for b in diagram.blocks for a in _activations(b))
     if activations:
         entries[("act", " / ".join(activations))] = None
     return list(entries)

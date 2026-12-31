@@ -5,13 +5,15 @@ import xml.etree.ElementTree as ET
 
 import pytest
 import resvg_py
-from models import FunctionalRelu, TinyCNN, TinyUNet, Towers
+from models import FunctionalRelu, Residual, TinyCNN, TinyUNet, Towers, TwoHeads
 from torch import nn
 from torchvision.models import inception_v3, resnet18, vgg16
 
 from cutaway import draw
+from cutaway.drawing import Circle, Label, Line, compose
 from cutaway.group import group
-from cutaway.style import FILL, relative_luminance
+from cutaway.layout import layout
+from cutaway.style import FILL, INK, relative_luminance
 from cutaway.trace import trace
 
 SVG = "{http://www.w3.org/2000/svg}"
@@ -162,3 +164,41 @@ def test_shortcut_labels_do_not_overlap():
     ]
     for (y1, x1, half1, a), (y2, x2, half2, b) in itertools.combinations(labels, 2):
         assert y1 != y2 or abs(x1 - x2) >= half1 + half2, (a, b)
+
+
+def test_an_activation_after_an_add_is_marked_on_its_circle():
+    d = group(trace(Residual(), (3, 16, 16)))
+    assert d.blocks[-1].kind == "add" and d.blocks[-1].activation == "ReLU"
+    shapes = compose(d, layout(d)).shapes
+    assert [s for s in shapes if isinstance(s, Circle) and s.outline == FILL["act"]]
+
+
+def test_every_activation_of_a_block_is_written():
+    model = nn.Sequential(nn.Linear(4, 3), nn.ReLU(), nn.Softmax(dim=1))
+    texts = texts_of(draw(model, (4,)).svg)
+    assert "ReLU + Softmax" in texts  # under the block
+    assert "ReLU / Softmax" in texts  # in the legend
+
+
+def test_printing_a_figure_is_short():
+    text = repr(draw(TinyCNN(), (3, 32, 32)))
+    assert len(text) < 100 and "save" in text
+
+
+def test_the_outputs_warning_points_at_the_callers_line():
+    with pytest.warns(UserWarning, match="output") as caught:
+        draw(TwoHeads(), (3, 8, 8))
+    assert caught[0].filename == __file__
+
+
+def test_repeat_brackets_stay_below_the_text_under_the_blocks():
+    def block():
+        return nn.Sequential(nn.Conv2d(8, 8, 3, padding=1), nn.ReLU(), nn.Softmax2d())
+
+    d = group(trace(nn.Sequential(nn.Conv2d(3, 8, 3, padding=1), block(), block()), (3, 8, 8)))
+    shapes = compose(d, layout(d)).shapes
+    (bracket,) = [
+        s for s in shapes if isinstance(s, Line) and len(s.points) == 4 and s.color == INK
+    ]
+    lowest_text = max(s.at[1] for s in shapes if isinstance(s, Label) and " + " in s.content)
+    assert min(y for _, y in bracket.points) > lowest_text + 3

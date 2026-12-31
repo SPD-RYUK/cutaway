@@ -41,6 +41,9 @@ class Figure:
     svg: str
     tikz: str  # a complete LaTeX document
 
+    def __repr__(self) -> str:  # the default would print the whole SVG
+        return '<cutaway.Figure: save it with .save("figure.png"), or .svg or .tex>'
+
     def _repr_svg_(self) -> str:
         return self.svg
 

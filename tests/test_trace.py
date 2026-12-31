@@ -154,3 +154,9 @@ def test_buffers_are_restored_even_if_forward_insists_on_updating_them():
     model = AlwaysUpdates()
     trace(model, (3, 8, 8))
     assert torch.equal(model.mean, torch.zeros(4)) and torch.equal(model.var, torch.ones(4))
+
+
+@pytest.mark.parametrize("input_size", [224, (), (3, 224.0, 224), (3, -1, 224), "3x224x224"])
+def test_an_input_size_that_is_not_a_shape_is_explained(input_size):
+    with pytest.raises(TraceError, match=r"input_size.*\(3, 224, 224\)"):
+        trace(TinyCNN(), input_size)

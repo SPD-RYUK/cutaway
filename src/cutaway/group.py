@@ -29,7 +29,7 @@ class Block:
     label: str  # layer type, shown on "other" blocks and in the legend
     channels: int
     size: tuple[int, ...]  # spatial size, () for vectors
-    activation: str | None
+    activation: str | None  # several in a row are joined with " + "
     repeat: int  # how many identical composite modules this stands for
     stage: str
     node_ids: tuple[int, ...]
@@ -141,10 +141,21 @@ def _describe(node: Node) -> str:
     return node.type_name if node.kind == "other" else node.kind
 
 
+def _shape_change(source: Node, target: Node) -> str:
+    """The label for a shortcut with no layers on it that arrives in a different shape.
+
+    A CIFAR ResNet does this by skipping pixels and padding channels.
+    """
+    before, after = _size(source), _size(target)
+    if target.kind in ("add", "multiply"):
+        before, after = (_channels(source), *before), (_channels(target), *after)
+    if target.kind not in ("add", "multiply", "concat") or before == after:
+        return ""
+    return " → ".join("×".join(map(str, shape)) for shape in (before, after))
+
+
 def _branch_label(drafts: list[_Draft], branch: set[int]) -> str:
     """What a side route passes through, short enough to write on its arc."""
-    if not branch:
-        return ""
     order = sorted(branch)
     chain = not branch.intersection(drafts[order[0]].preds) and all(
         branch.intersection(drafts[b].preds) == {a} for a, b in itertools.pairwise(order)
@@ -183,31 +194,56 @@ def _shortcuts(drafts: list[_Draft], path: list[int]) -> tuple[list[Link], set[i
                     branch.add(current)
                     queue += drafts[current].preds
             shown |= branch
-            label = _branch_label(drafts, branch)
+            if branch:
+                label = _branch_label(drafts, branch)
+            else:
+                label = _shape_change(drafts[pred].head, drafts[draft].head)
             links += [Link(source, target, label) for source in sorted(sources)]
     return links, shown  # identical parallel branches each keep their own link
 
 
-def _module(node: Node) -> str:
-    """The name of the top-level module a step ran in, or "" if it has none worth showing."""
-    if node.scope:
-        name = node.scope.split(".")[0]
-    else:
-        name = "" if node.name == node.type_name else node.name
-    return "" if name.isdigit() else name  # nn.Sequential numbers its layers
+def _module_path(node: Node) -> list[str]:
+    """Where a step ran in the module tree, outermost first; empty in the model's own forward."""
+    if node.name != node.type_name:  # a layer has its own place in the tree
+        return node.name.split(".")
+    return node.scope.split(".") if node.scope else []
+
+
+def _majority(run: list[Node], under: list[str]) -> str:
+    """The module just below ``under`` that holds at least half of the run's blocks, or ""."""
+    depth = len(under)
+    counts = Counter(
+        path[depth]
+        for path in map(_module_path, reversed(run))  # reversed: a tie goes to the later one
+        if len(path) > depth and path[:depth] == under and not path[depth].isdigit()
+    )
+    name, count = counts.most_common(1)[0] if counts else ("", 0)
+    return name if count * 2 >= counts.total() else ""
 
 
 def _stage_names(heads: list[Node]) -> list[str]:
     """A stage name for every block: runs of equal spatial size, named after their module."""
     runs = [list(run) for _, run in itertools.groupby(heads, key=_size)]
-    # The module holding the most blocks in the run, if that is at least half of those
-    # that have a module. A tie goes to the later one.
+    chosen = [[name] if (name := _majority(run, [])) else [] for run in runs]
+    # While runs share a name, look one level deeper, so that a wrapper such as
+    # self.backbone or DataParallel doesn't hide layer1, layer2...
+    while True:
+        taken = Counter(tuple(path) for path in chosen)
+        deeper = {
+            i: name
+            for i, (run, path) in enumerate(zip(runs, chosen, strict=True))
+            if path and taken[tuple(path)] > 1 and (name := _majority(run, path))
+        }
+        if not deeper:
+            break
+        for i, name in deeper.items():
+            chosen[i] = [*chosen[i], name]
     candidates = []
-    for run in runs:
-        counts = Counter(module for node in reversed(run) if (module := _module(node)))
-        name, count = counts.most_common(1)[0] if counts else ("", 0)
-        candidates.append(name if count * 2 >= counts.total() else "")
-    taken = Counter(candidates)
+    for i, path in enumerate(chosen):
+        # A name that also covers another stage would say too much about this one.
+        covers = any(j != i and other[: len(path)] == path for j, other in enumerate(chosen))
+        candidates.append(path[-1] if path and not covers else "")
+    taken_names = Counter(candidates)
     names: list[str] = []
     number = 0
     for run, candidate in zip(runs, candidates, strict=True):
@@ -215,7 +251,7 @@ def _stage_names(heads: list[Node]) -> list[str]:
             name = "input"
         else:
             number += 1
-            name = candidate if candidate and taken[candidate] == 1 else f"stage {number}"
+            name = candidate if candidate and taken_names[candidate] == 1 else f"stage {number}"
         names += [name] * len(run)
     return names
 
@@ -230,8 +266,18 @@ def _leaks(instance: list[int], may_feed: set[int], links: list[Link]) -> bool:
     )
 
 
+def _from_elsewhere(node: Node, module: tuple[str, ...]) -> bool:
+    """A norm of another module, such as the one that opens ConvNeXt's next stage."""
+    scope = node.scope.split(".")
+    return node.kind == "norm" and bool(node.scope) and scope[: len(module)] != list(module)
+
+
 def _signature(
-    instance: list[int], blocks: list[Block], links: list[Link], graph: Graph
+    instance: list[int],
+    module: tuple[str, ...],
+    blocks: list[Block],
+    links: list[Link],
+    graph: Graph,
 ) -> tuple[object, ...]:
     """Everything that must match for two module instances to be drawn as one."""
     start = instance[0]
@@ -240,6 +286,7 @@ def _signature(
         tuple(
             (n.type_name, n.shape, n.kernel, n.config)
             for n in (graph.nodes[i] for i in blocks[index].node_ids)
+            if not _from_elsewhere(n, module)
         )
         for index in instance
     )
@@ -280,7 +327,8 @@ def _collapse(
                 if len(first) > 1 and any(blocks[i].repeat > 1 for i in (*first, *run)):
                     break
                 previous = members[-1]
-                if _signature(run, blocks, links, graph) != _signature(first, blocks, links, graph):
+                kept_shape = _signature(first, module, blocks, links, graph)
+                if _signature(run, sibling, blocks, links, graph) != kept_shape:
                     break
                 if _leaks(previous, {*previous, *run}, links):
                     break
@@ -328,7 +376,7 @@ def group(graph: Graph, *, collapse: bool = True) -> Diagram:
         warnings.warn(
             "cutaway draws the path to one output. Branches that only lead to other "
             "outputs are left out of the diagram.",
-            stacklevel=2,
+            stacklevel=3,  # the line that called draw()
         )
     heads = [drafts[i].head for i in path]
     blocks = [
@@ -337,9 +385,10 @@ def group(graph: Graph, *, collapse: bool = True) -> Diagram:
             label=head.type_name,
             channels=_channels(head),
             size=_size(head),
-            activation=next(
-                (s.type_name for s in drafts[i].steps if s.kind == "act" and s is not head), None
-            ),
+            activation=" + ".join(
+                s.type_name for s in drafts[i].steps if s.kind == "act" and s is not head
+            )
+            or None,
             repeat=1,
             stage="",
             node_ids=tuple(sorted(step.id for step in drafts[i].steps)),
