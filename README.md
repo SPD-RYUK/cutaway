@@ -4,7 +4,7 @@
 ![Python 3.10 or newer](https://img.shields.io/badge/python-3.10%2B-blue)
 [![MIT license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-cutaway draws a PyTorch CNN as a 3D diagram for your report, slides or paper. It runs your
+cutaway draws a PyTorch CNN as a 3D diagram you can put in a paper or on a slide. It runs your
 model once on a blank image and draws each step. The channel counts and image sizes in the
 figure are the ones that run produced.
 
