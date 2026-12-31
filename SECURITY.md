@@ -31,10 +31,10 @@ Keep the following boundaries in mind when using cutaway:
 - **Tracing executes model code.** `cutaway.draw()` runs one forward pass (`model(blank)`) on the
   PyTorch `nn.Module` you pass in. Only trace trusted models and trusted weights—loading or
   running untrusted PyTorch models can execute arbitrary Python code.
-- **Output escaping.** `svg.py` escapes XML text content and attributes, and `tikz.py` escapes
-  LaTeX special characters (`\`, `&`, `%`, `$`, `#`, `_`, `{`, `}`, `~`, `^`) in titles and layer
-  labels. Bypasses that allow SVG/XSS injection or LaTeX command injection through titles, module
-  names, or layer labels are in scope for security reports.
+- **Output escaping.** `svg.py` escapes XML text content via `xml.sax.saxutils.escape`, and
+  `tikz.py` escapes LaTeX special characters (`\`, `&`, `%`, `$`, `#`, `_`, `{`, `}`, `~`, `^`) in
+  titles and layer labels. Bypasses that allow SVG/XSS injection or LaTeX command injection through
+  titles, module names, or layer labels are in scope for security reports.
 - **File writes.** `Figure.save(path)` writes directly to the caller-supplied path with `.svg`,
   `.png`, or `.tex` validation. Callers exposing cutaway in a web service should validate and
   constrain output paths before calling `save()`.

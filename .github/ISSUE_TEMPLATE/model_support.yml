@@ -11,7 +11,7 @@ body:
     id: model_name
     attributes:
       label: Model or layer name
-      placeholder: "e.g., torchvision.models.efficientnet_b0 or nn.GroupNorm"
+      placeholder: "e.g., torchvision.models.efficientnet_b0 or nn.PixelShuffle"
     validations:
       required: true
 

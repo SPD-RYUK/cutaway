@@ -15,10 +15,10 @@ flowchart LR
     D -->|"Drawing (Shapes)"| S["svg.py"]
     D -->|"Drawing (Shapes)"| K["tikz.py"]
     S -->|"SVG string"| F["figure.py (Figure)"]
-    S -->|"resvg-py (2x zoom)"| P[".png"]
     K -->|"LaTeX doc"| F
-    F --> SV[".svg"]
-    F --> TX[".tex"]
+    F -->|"save()"| SV[".svg"]
+    F -->|"save() via resvg-py (2x)"| P[".png"]
+    F -->|"save()"| TX[".tex"]
 ```
 
 ## Module map

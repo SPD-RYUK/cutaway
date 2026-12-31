@@ -39,10 +39,12 @@ To verify packaging (source distribution and wheel):
 uv build
 ```
 
-If you have `pdflatex` installed, run the TikZ compilation test and compile the gallery figures:
+If you have `pdflatex` installed, run the TikZ compilation test and compile the gallery `.tex`
+figures:
 
 ```bash
 uv run pytest -rs tests/test_tikz.py
+(cd gallery/figures && for f in *.tex; do pdflatex -halt-on-error -interaction=nonstopmode -output-directory=/tmp "$f"; done)
 ```
 
 ## Project structure

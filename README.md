@@ -142,8 +142,11 @@ flowchart LR
     L -->|"Scene"| D["drawing.py + style.py"]
     D -->|"Drawing"| S["svg.py"]
     D -->|"Drawing"| K["tikz.py"]
-    S -->|".svg / resvg-py .png"| F["Figure"]
-    K -->|".tex"| F
+    S -->|"SVG string"| F["Figure"]
+    K -->|"TikZ doc"| F
+    F -->|"save()"| SV[".svg"]
+    F -->|"save() via resvg-py"| PN[".png"]
+    F -->|"save()"| TX[".tex"]
 ```
 
 1. `trace.py` runs the model once on an all-zero input. PyTorch module hooks report each layer,
@@ -162,9 +165,10 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full module map and design invari
 
 ## Troubleshooting & FAQ
 
-- **`TraceError` mentioning a missing batch dimension or mismatched shape:** Pass `input_size`
-  *without* the batch size—use `(3, 224, 224)`, not `(1, 3, 224, 224)`. cutaway prepends a batch
-  dimension of `1` automatically.
+- **`TraceError` mentioning no batch dimension or a shape mismatch:** Pass `input_size` *with*
+  channels and *without* the batch size—use `(3, 224, 224)`, not `(224, 224)` (missing channels,
+  which triggers the unbatched-image error) or `(1, 3, 224, 224)` (extra batch dimension). cutaway
+  prepends a batch dimension of `1` automatically.
 - **`RuntimeError: no usable font was found` when saving `.png`:** Minimal Linux containers often
   ship without system fonts. Install a sans-serif font package (for example `fonts-dejavu-core` or
   `fonts-liberation` on Debian/Ubuntu), or save as `.svg` / `.tex`.

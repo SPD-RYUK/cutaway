@@ -11,7 +11,7 @@ indent_size = 4
 [*.py]
 max_line_length = 100
 
-[*.{yml,yaml,json,toml,ts,tsx,html,cff}]
+[*.{yml,yaml,json,ts,tsx,html,cff}]
 indent_size = 2
 
 [*.md]

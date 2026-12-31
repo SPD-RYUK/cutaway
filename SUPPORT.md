@@ -52,7 +52,7 @@ Include:
 1. Your `input_size` (without the batch dimension)
 2. The full `TraceError` or traceback (if any)
 3. Your Python, PyTorch, and cutaway versions (`python --version` and
-   `python -c "import torch, cutaway; print(torch.__version__)"`)
+   `python -c "import importlib.metadata as m, torch; print('torch:', torch.__version__, 'cutaway:', m.version('cutaway'))"`)
 
 ## Security issues
 
