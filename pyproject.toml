@@ -52,7 +52,6 @@ pythonpath = ["gallery"]  # so the tests can import it
 
 [tool.ruff]
 line-length = 100
-extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = ["B", "E", "F", "I", "UP"]
