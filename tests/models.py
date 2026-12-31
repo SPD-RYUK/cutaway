@@ -84,3 +84,72 @@ class TinyUNet(nn.Module):
         x = self.up(self.bottom(self.pool(skip)))
         x = self.merge(torch.cat([skip, x], dim=1))
         return self.head(x)
+
+
+class TwoHeads(nn.Module):
+    """One shared layer and two separate outputs."""
+
+    def __init__(self):
+        super().__init__()
+        self.body = nn.Conv2d(3, 4, 3)
+        self.first = nn.Conv2d(4, 2, 1)
+        self.second = nn.Conv2d(4, 5, 1)
+
+    def forward(self, x):
+        x = self.body(x)
+        return self.first(x), self.second(x)
+
+
+class Unit(nn.Module):
+    """A small building block that keeps the shape, made to be repeated."""
+
+    def __init__(self, kernel=3):
+        super().__init__()
+        self.conv = nn.Conv2d(4, 4, kernel, padding=kernel // 2)
+        self.relu = nn.ReLU()
+
+    def forward(self, x):
+        return self.relu(self.conv(x))
+
+
+class SkipTower(nn.Module):
+    """Identical blocks whose outputs are all used again at the end."""
+
+    def __init__(self):
+        super().__init__()
+        self.stem = nn.Conv2d(3, 4, 3, padding=1)
+        self.blocks = nn.ModuleList([Unit(), Unit(), Unit()])
+
+    def forward(self, x):
+        x = self.stem(x)
+        outputs = []
+        for block in self.blocks:
+            x = block(x)
+            outputs.append(x)
+        return torch.cat(outputs, dim=1)
+
+
+class TwoStages(nn.Module):
+    """Two identical stages, each made of two equal units and one with a different kernel."""
+
+    def __init__(self):
+        super().__init__()
+        self.stem = nn.Conv2d(3, 4, 3, padding=1)
+        self.stages = nn.Sequential(*[nn.Sequential(Unit(), Unit(), Unit(1)) for _ in range(2)])
+
+    def forward(self, x):
+        return self.stages(self.stem(x))
+
+
+class ChannelsLast(nn.Module):
+    """Moves the channels to the last position, as ConvNeXt does, and works on them there."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(3, 8, 3, padding=1)
+        self.fc = nn.Linear(16, 4)
+
+    def forward(self, x):
+        x = self.conv(x).permute(0, 2, 3, 1)  # (1, 8, 8, 8): sizes alone can't tell which is which
+        x = torch.cat([x, x], dim=3)  # 16 channels, in the last position
+        return self.fc(x).permute(0, 3, 1, 2)

@@ -104,6 +104,42 @@ def _is_layer(module: nn.Module) -> bool:
     return _module_kind(module) is not None or not any(module.children())
 
 
+def _weight(args: tuple, kwargs: dict) -> torch.Tensor:
+    """The filter weights in a call to conv2d and friends."""
+    return args[1] if len(args) > 1 else kwargs["weight"]
+
+
+def _channel_dim_after(
+    name: str, args: tuple, kwargs: dict, before: torch.Tensor, dim: int, after: torch.Tensor
+) -> int:
+    """Where the channels are after an operation, given they were at ``dim`` before it.
+
+    Some models move them: ConvNeXt permutes to (batch, height, width, channels).
+    """
+    ndim = before.dim()
+    if name in _CONVOLUTIONS:
+        return 1
+    if name == "permute":
+        one_list = len(args) == 2 and not isinstance(args[1], int)
+        order = kwargs.get("dims") or (args[1] if one_list else args[1:])
+        return [d % ndim for d in order].index(dim)
+    if name in ("transpose", "swapaxes", "swapdims"):
+        first, second = (d % ndim for d in (*args[1:], *kwargs.values()))
+        return second if dim == first else first if dim == second else dim
+    if name in ("movedim", "moveaxis"):
+        given = (*args[1:], *kwargs.values())
+        moved, targets = ([d % ndim for d in ([v] if isinstance(v, int) else v)] for v in given)
+        order = [d for d in range(ndim) if d not in moved]
+        for target, source in sorted(zip(targets, moved, strict=True)):
+            order.insert(target, source)
+        return order.index(dim)
+    if after.dim() == ndim:
+        return dim
+    if dim == ndim - 1 and ndim > 2:  # channels were last, and stay last
+        return max(after.dim() - 1, 0)
+    return 1
+
+
 def _tensors(value: Any) -> Iterator[torch.Tensor]:
     """Every tensor inside a value, however it is nested in tuples, lists and dicts."""
     if isinstance(value, torch.Tensor):
@@ -124,6 +160,8 @@ class _Recorder(TorchFunctionMode):
         self.nodes: list[Node] = []
         self.producer: dict[int, int] = {}  # id(tensor) -> id of the node that made it
         self.alive: list[torch.Tensor] = []  # stops Python from reusing those ids
+        self.channel_dim: dict[int, int] = {}  # id(tensor) -> where its channels are
+        self.computed = False  # has the running layer made new values, or only rearranged?
         # The modules running now, outermost first: (path, module, shapes it was given).
         self.stack: list[tuple[str, nn.Module, list[tuple[int, ...]]]] = []
         self.inside_layer = 0
@@ -133,6 +171,7 @@ class _Recorder(TorchFunctionMode):
             self.paths.setdefault(module, []).append(path)
         self.nodes.append(Node(0, "input", "input", "input", tuple(blank.shape), (), ""))
         self._remember(blank, 0)
+        self.channel_dim[id(blank)] = 1
 
     def attach(self) -> None:
         for module in self.paths:
@@ -164,6 +203,8 @@ class _Recorder(TorchFunctionMode):
         shapes = [tuple(t.shape) for t in _tensors((args, kwargs))]
         self.stack.append((path, module, shapes))
         if _is_layer(module):
+            if not self.inside_layer:
+                self.computed = False
             self.inside_layer += 1
 
     def _leave(self, module: nn.Module, args: tuple, kwargs: dict, output: Any) -> None:
@@ -175,13 +216,19 @@ class _Recorder(TorchFunctionMode):
         if self.inside_layer or isinstance(module, nn.Identity | nn.Sequential):
             return
         type_name = type(module).__name__
+        kind = _module_kind(module) or "other"
+        if kind == "other" and not self.computed and not list(module.parameters(recurse=False)):
+            # It only rearranged its input (Permute, ZeroPad2d...), so it is not a block.
+            self._carry(_tensors((args, kwargs)), _tensors(output))
+            return
         self._record(
-            _module_kind(module) or "other",
+            kind,
             path or type_name,
             type_name,
             _tensors((args, kwargs)),
             _tensors(output),
             path.rpartition(".")[0],
+            tuple(getattr(module, "kernel_size", ())) if kind in ("conv", "deconv") else (),
         )
 
     def __torch_function__(self, func, types, args=(), kwargs=None):
@@ -191,9 +238,27 @@ class _Recorder(TorchFunctionMode):
         # Checked even inside layers: nn.Conv2d ends up calling conv2d here too.
         if name in _CONVOLUTIONS:
             self._require_batch(args, kwargs)
-        if not self.inside_layer:
-            self._function(name, (args, kwargs), result)
+        outputs = list(_tensors(result))
+        if outputs:
+            self._follow_channels(name, args, kwargs, outputs)
+            if not self.inside_layer:
+                self._function(name, args, kwargs, outputs)
+            elif name not in _PASS_THROUGH:
+                self.computed = True
         return result
+
+    def _follow_channels(
+        self, name: str, args: tuple, kwargs: dict, outputs: list[torch.Tensor]
+    ) -> None:
+        source = next((t for t in _tensors((args, kwargs)) if id(t) in self.channel_dim), None)
+        if source is None:
+            return
+        dim = self.channel_dim[id(source)]
+        for tensor in outputs:
+            self.channel_dim[id(tensor)] = _channel_dim_after(
+                name, args, kwargs, source, dim, tensor
+            )
+            self.alive.append(tensor)
 
     def _require_batch(self, args: tuple, kwargs: dict) -> None:
         """A convolution also accepts one image with no batch dimension, without complaint.
@@ -202,29 +267,26 @@ class _Recorder(TorchFunctionMode):
         That happens when input_size is missing a dimension.
         """
         data = args[0] if args else kwargs["input"]
-        weight = args[1] if len(args) > 1 else kwargs["weight"]
-        if data.dim() == weight.dim() - 1:
+        if data.dim() == _weight(args, kwargs).dim() - 1:
             raise TraceError(
                 "a convolution read its input as one image with no batch dimension, "
                 f"in {self.location()}\n"
                 "Is input_size missing the channels? For images it is (channels, height, width)."
             )
 
-    def _function(self, name: str, arguments: Any, result: Any) -> None:
-        outputs = list(_tensors(result))
+    def _function(self, name: str, args: tuple, kwargs: dict, outputs: list[torch.Tensor]) -> None:
         # zeros_like(x) or x.new_ones(...) only borrow a shape; their values are not from x.
-        if not outputs or name.endswith("_like") or name.startswith("new_"):
+        if name.endswith("_like") or name.startswith("new_"):
             return
-        operands = [t for t in _tensors(arguments) if id(t) in self.producer]
+        operands = [t for t in _tensors((args, kwargs)) if id(t) in self.producer]
         if not operands:
             return
         if name in _PASS_THROUGH or (name in _ARITHMETIC and len(operands) == 1):
-            source = self.producer[id(operands[0])]
-            for tensor in outputs:
-                self._remember(tensor, source)
+            self._carry(operands, outputs)
             return
         kind = _FUNCTION_KINDS.get(name, "other")
-        self._record(kind, name, name, operands, outputs, self._scope())
+        kernel = tuple(_weight(args, kwargs).shape[2:]) if name in _CONVOLUTIONS else ()
+        self._record(kind, name, name, operands, outputs, self._scope(), kernel)
 
     def _record(
         self,
@@ -234,12 +296,15 @@ class _Recorder(TorchFunctionMode):
         inputs: Iterable[torch.Tensor],
         outputs: Iterable[torch.Tensor],
         scope: str,
+        kernel: tuple[int, ...],
     ) -> None:
         sources = self.sources(inputs)
         results = list(outputs)
         if not sources or not results:
             return
-        node = Node(len(self.nodes), kind, name, type_name, tuple(results[0].shape), sources, scope)
+        shape = tuple(results[0].shape)
+        dim = self.channel_dim.get(id(results[0]), 1)
+        node = Node(len(self.nodes), kind, name, type_name, shape, sources, scope, kernel, dim)
         self.nodes.append(node)
         for tensor in results:
             self._remember(tensor, node.id)
@@ -247,6 +312,13 @@ class _Recorder(TorchFunctionMode):
     def sources(self, tensors: Iterable[torch.Tensor]) -> tuple[int, ...]:
         """Ids of the nodes that made these tensors, without repeats."""
         return tuple(dict.fromkeys(self.producer[id(t)] for t in tensors if id(t) in self.producer))
+
+    def _carry(self, inputs: Iterable[torch.Tensor], outputs: Iterable[torch.Tensor]) -> None:
+        """The outputs hold the same values as the first input, so they have the same maker."""
+        sources = self.sources(inputs)
+        if sources:
+            for tensor in outputs:
+                self._remember(tensor, sources[0])
 
     def _remember(self, tensor: torch.Tensor, node_id: int) -> None:
         self.producer[id(tensor)] = node_id

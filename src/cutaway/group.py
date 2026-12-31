@@ -1,0 +1,319 @@
+"""Turn the recorded steps into the blocks of a diagram.
+
+1. Steps that only adjust values (norm, activation, dropout) or reshape them fold into
+   a neighbouring block.
+2. The longest route from the input to an output is the main path, drawn left to right.
+3. Every other route back into that path is a shortcut.
+4. Neighbouring blocks of the same spatial size form a stage.
+5. Identical composite modules in a row are drawn once and marked with how often they repeat.
+"""
+
+import itertools
+import math
+import warnings
+from collections import Counter
+from dataclasses import dataclass, replace
+
+from cutaway.graph import Graph, Kind, Node
+
+_FOLDS_BACK = ("norm", "act", "dropout")
+
+
+@dataclass(frozen=True)
+class Block:
+    """One shape in the diagram."""
+
+    kind: Kind
+    label: str  # layer type, shown on "other" blocks and in the legend
+    channels: int
+    size: tuple[int, ...]  # spatial size, () for vectors
+    activation: str | None
+    repeat: int  # how many identical composite modules this stands for
+    stage: str
+    node_ids: tuple[int, ...]
+    unit: str = ""  # module path shared by the blocks that repeat together
+
+
+@dataclass(frozen=True)
+class Link:
+    """A shortcut from one block to a later one."""
+
+    source: int  # block index
+    target: int
+    label: str  # "" for identity, else what the data passes through on the way
+
+
+@dataclass(frozen=True)
+class Diagram:
+    blocks: tuple[Block, ...]  # main path, left to right
+    shortcuts: tuple[Link, ...]
+
+
+@dataclass
+class _Draft:
+    """A block before we know whether it is on the main path."""
+
+    head: Node  # the step that gives the block its kind and shape
+    steps: list[Node]  # the head and everything folded into it
+    preds: list[int]  # drafts that feed this one
+
+
+def _fold(graph: Graph) -> tuple[list[_Draft], dict[int, int]]:
+    """Merge helper steps into blocks. Returns the drafts and node id -> draft index."""
+    drafts: list[_Draft] = []
+    draft_of: dict[int, int] = {}
+    used = {source for node in graph.nodes for source in node.inputs}
+    # Reshapes are stepped over: their consumers connect to what fed them.
+    stepped_over: dict[int, tuple[list[int], list[Node]]] = {}
+    for node in graph.nodes:
+        inputs: list[int] = []
+        carried: list[Node] = []
+        for source in node.inputs:
+            if source in stepped_over:
+                sources, reshapes = stepped_over[source]
+                inputs += sources
+                carried += reshapes
+                stepped_over[source] = (sources, [])  # a reshape joins one block only
+            else:
+                inputs.append(source)
+        if node.kind == "reshape" and node.id in used:
+            stepped_over[node.id] = (inputs, [*carried, node])
+            draft_of[node.id] = draft_of[inputs[0]]
+            continue
+        # A reshape that nothing uses belongs to what made it. An activation that changes
+        # how many values there are (GLU halves them) stays visible as its own block.
+        folds = node.kind == "reshape" or (
+            node.kind in _FOLDS_BACK
+            and len(inputs) == 1
+            and math.prod(node.shape) == math.prod(graph.nodes[inputs[0]].shape)
+        )
+        if folds and len(inputs) == 1:
+            draft_of[node.id] = draft_of[inputs[0]]
+            drafts[draft_of[node.id]].steps += [*carried, node]
+            continue
+        preds = list(dict.fromkeys(draft_of[source] for source in inputs))
+        draft_of[node.id] = len(drafts)
+        drafts.append(_Draft(node, [*carried, node], preds))
+    return drafts, draft_of
+
+
+def _main_path(drafts: list[_Draft], ends: list[int]) -> list[int]:
+    """The longest route from the input to one of the outputs, counted in blocks then steps."""
+    length: list[tuple[int, int]] = []
+    previous: list[int | None] = []
+    for draft in drafts:  # drafts only ever feed later drafts
+        best = max(draft.preds, key=lambda p: length[p], default=None)
+        blocks, steps = (0, 0) if best is None else length[best]
+        length.append((blocks + 1, steps + len(draft.steps)))
+        previous.append(best)
+    path = [max(ends, key=lambda end: length[end])]
+    while (before := previous[path[-1]]) is not None:
+        path.append(before)
+    return path[::-1]
+
+
+def _channels(node: Node) -> int:
+    return node.shape[node.channel_dim] if len(node.shape) > 1 else 1
+
+
+def _size(node: Node) -> tuple[int, ...]:
+    """The spatial size: every dimension except the batch and the channels."""
+    return tuple(d for i, d in enumerate(node.shape) if i not in (0, node.channel_dim))
+
+
+def _describe(node: Node) -> str:
+    if node.kind in ("conv", "deconv"):
+        kernel = "×".join(map(str, node.kernel))
+        return f"{kernel} {node.kind}, {_channels(node)}"
+    if node.kind == "linear":
+        return f"linear, {_channels(node)}"
+    return node.type_name if node.kind == "other" else node.kind
+
+
+def _shortcuts(drafts: list[_Draft], path: list[int]) -> tuple[list[Link], set[int]]:
+    """Every way into a main-path block other than from the block before it.
+
+    Also returns the drafts that are shown: the main path and the branches in the labels.
+    """
+    position = {draft: index for index, draft in enumerate(path)}
+    links: list[Link] = []
+    shown = set(path)
+    for target, draft in enumerate(path[1:], start=1):
+        for pred in drafts[draft].preds:
+            if pred == path[target - 1]:
+                continue
+            # Walk back from here until the branch rejoins the main path.
+            branch: set[int] = set()
+            sources: set[int] = set()
+            queue = [pred]
+            while queue:
+                current = queue.pop()
+                if current in position:
+                    sources.add(position[current])
+                elif current not in branch:
+                    branch.add(current)
+                    queue += drafts[current].preds
+            shown |= branch
+            label = " → ".join(_describe(drafts[i].head) for i in sorted(branch))
+            links += [Link(source, target, label) for source in sorted(sources)]
+    return list(dict.fromkeys(links)), shown
+
+
+def _module(node: Node) -> str:
+    """The top-level module a step ran in, "" for steps in the model's own forward."""
+    if node.scope:
+        return node.scope.split(".")[0]
+    return "" if node.name == node.type_name else node.name
+
+
+def _stage_names(heads: list[Node]) -> list[str]:
+    """A stage name for every block: runs of equal spatial size, named after their module."""
+    runs = [list(run) for _, run in itertools.groupby(heads, key=_size)]
+    # The module holding the most blocks in the run, if that is at least half of those
+    # that have a module. A tie goes to the later one.
+    candidates = []
+    for run in runs:
+        counts = Counter(module for node in reversed(run) if (module := _module(node)))
+        name, count = counts.most_common(1)[0] if counts else ("", 0)
+        candidates.append(name if count * 2 >= counts.total() else "")
+    taken = Counter(candidates)
+    names: list[str] = []
+    number = 0
+    for run, candidate in zip(runs, candidates, strict=True):
+        if [node.kind for node in run] == ["input"]:
+            name = "input"
+        else:
+            number += 1
+            name = candidate if candidate and taken[candidate] == 1 else f"stage {number}"
+        names += [name] * len(run)
+    return names
+
+
+def _leaks(instance: list[int], may_feed: set[int], links: list[Link]) -> bool:
+    """Whether a shortcut takes a value out of this instance that collapsing would lose."""
+    inner, last = set(instance[:-1]), instance[-1]
+    return any(
+        (link.source in inner and link.target not in instance)
+        or (link.source == last and link.target not in may_feed)
+        for link in links
+    )
+
+
+def _signature(
+    instance: list[int], blocks: list[Block], links: list[Link], graph: Graph
+) -> tuple[object, ...]:
+    """Everything that must match for two module instances to be drawn as one."""
+    start = instance[0]
+    before = blocks[start - 1]
+    steps = tuple(
+        tuple(
+            (graph.nodes[i].type_name, graph.nodes[i].shape, graph.nodes[i].kernel)
+            for i in blocks[index].node_ids
+        )
+        for index in instance
+    )
+    incoming = frozenset(
+        (link.source - start, link.target - start, link.label)
+        for link in links
+        if link.target in instance
+    )
+    return (before.channels, before.size), steps, incoming
+
+
+def _collapse(
+    blocks: list[Block], links: list[Link], scopes: list[list[str]], graph: Graph
+) -> tuple[list[Block], list[Link]]:
+    """Draw identical sibling modules in a row once, working from the innermost outwards."""
+    for depth in range(max(map(len, scopes)), 0, -1):
+        runs = [
+            (module, list(run))
+            for module, run in itertools.groupby(
+                range(len(blocks)),
+                key=lambda i: tuple(scopes[i][:depth]) if len(scopes[i]) >= depth else None,
+            )
+        ]
+        repeats: dict[int, tuple[int, str]] = {}  # kept block -> (repeat, unit)
+        stands_for: dict[int, int] = {}  # dropped block -> the kept block in its place
+        at = 0
+        while at < len(runs):
+            module, first = runs[at]
+            members = [first]
+            for sibling, run in runs[at + 1 :]:
+                if module is None or sibling is None or sibling[:-1] != module[:-1]:
+                    break
+                # Repeat counts only add up for single blocks. Folding "A A B, A A B"
+                # would claim four A then two B, so larger modules must not hold repeats.
+                if len(first) > 1 and any(blocks[i].repeat > 1 for i in (*first, *run)):
+                    break
+                previous = members[-1]
+                if _signature(run, blocks, links, graph) != _signature(first, blocks, links, graph):
+                    break
+                if _leaks(previous, {*previous, *run}, links):
+                    break
+                if _leaks(run, set(range(len(blocks))), links):
+                    break
+                members.append(run)
+            if len(members) > 1:
+                for offset, index in enumerate(first):
+                    total = sum(blocks[member[offset]].repeat for member in members)
+                    repeats[index] = (total, ".".join(module or ()))
+                    stands_for |= {member[offset]: index for member in members[1:]}
+            at += len(members)
+        kept = [i for i in range(len(blocks)) if i not in stands_for]
+        new_index = {old: new for new, old in enumerate(kept)}
+        links = list(
+            dict.fromkeys(
+                Link(
+                    new_index[stands_for.get(link.source, link.source)],
+                    new_index[link.target],
+                    link.label,
+                )
+                for link in links
+                if link.target not in stands_for
+            )
+        )
+        blocks = [
+            replace(blocks[i], repeat=repeats[i][0], unit=repeats[i][1])
+            if i in repeats
+            else blocks[i]
+            for i in kept
+        ]
+        scopes = [scopes[i] for i in kept]
+    return blocks, links
+
+
+def group(graph: Graph, *, collapse: bool = True) -> Diagram:
+    """Group the steps of a forward pass into blocks and shortcuts.
+
+    With ``collapse=False`` every block is kept, even when modules repeat.
+    """
+    drafts, draft_of = _fold(graph)
+    ends = list(dict.fromkeys(draft_of[output] for output in graph.outputs))
+    path = _main_path(drafts, ends)
+    links, shown = _shortcuts(drafts, path)
+    if not shown.issuperset(ends):
+        warnings.warn(
+            "cutaway draws the path to one output. Branches that only lead to other "
+            "outputs are left out of the diagram.",
+            stacklevel=2,
+        )
+    heads = [drafts[i].head for i in path]
+    blocks = [
+        Block(
+            kind=head.kind,
+            label=head.type_name,
+            channels=_channels(head),
+            size=_size(head),
+            activation=next(
+                (s.type_name for s in drafts[i].steps if s.kind == "act" and s is not head), None
+            ),
+            repeat=1,
+            stage=stage,
+            node_ids=tuple(sorted(step.id for step in drafts[i].steps)),
+        )
+        for i, head, stage in zip(path, heads, _stage_names(heads), strict=True)
+    ]
+    if collapse:
+        scopes = [head.scope.split(".") if head.scope else [] for head in heads]
+        blocks, links = _collapse(blocks, links, scopes, graph)
+    return Diagram(tuple(blocks), tuple(sorted(links, key=lambda x: (x.target, x.source))))

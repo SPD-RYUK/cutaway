@@ -32,6 +32,8 @@ class Node:
     shape: tuple[int, ...]  # output shape including the batch dimension
     inputs: tuple[int, ...]  # ids of the nodes that fed this one
     scope: str  # enclosing module path, "" at top level
+    kernel: tuple[int, ...] = ()  # filter size of a convolution, e.g. (3, 3)
+    channel_dim: int = 1  # which entry of shape counts the channels
 
 
 @dataclass(frozen=True)
