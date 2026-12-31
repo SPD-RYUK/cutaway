@@ -44,6 +44,17 @@ class Residual(nn.Module):
         return self.relu(out)
 
 
+class HandWrittenConv(nn.Module):
+    """A convolution called as a function, not through nn.Conv2d."""
+
+    def __init__(self):
+        super().__init__()
+        self.weight = nn.Parameter(torch.zeros(4, 1, 3, 3))
+
+    def forward(self, x):
+        return nn.functional.conv2d(x, self.weight, padding=1)
+
+
 class Wrapped(nn.Module):
     """Passes another model's output through ``fn``, to return it in an unusual container."""
 

@@ -19,7 +19,6 @@ from typing import Any
 
 import torch
 from torch import nn
-from torch.nn.modules.conv import _ConvNd
 from torch.nn.parameter import UninitializedBuffer, UninitializedParameter
 from torch.overrides import TorchFunctionMode
 
@@ -74,6 +73,8 @@ _FUNCTION_KINDS = _table(
         "multiply": "mul mul_ __mul__ __rmul__ __imul__",
     }
 )
+
+_CONVOLUTIONS = frozenset(n for n, kind in _FUNCTION_KINDS.items() if kind in ("conv", "deconv"))
 
 # These rearrange or convert numbers without computing new features, so their
 # result still counts as coming from whatever produced their input.
@@ -174,16 +175,6 @@ class _Recorder(TorchFunctionMode):
         if self.inside_layer or isinstance(module, nn.Identity | nn.Sequential):
             return
         type_name = type(module).__name__
-        given = next(_tensors((args, kwargs)), None)
-        # A convolution also accepts one image with no batch dimension, and would then
-        # have its batch read as channels. That happens when input_size is too short.
-        if isinstance(module, _ConvNd) and given is not None:
-            if given.dim() == len(module.kernel_size) + 1:
-                raise TraceError(
-                    f"'{path or type_name}' ({type_name}) read {tuple(given.shape)} as one image "
-                    "with no batch dimension, so the shapes would be wrong. Is input_size "
-                    "missing the channels? For images it is (channels, height, width)."
-                )
         self._record(
             _module_kind(module) or "other",
             path or type_name,
@@ -195,10 +186,29 @@ class _Recorder(TorchFunctionMode):
 
     def __torch_function__(self, func, types, args=(), kwargs=None):
         kwargs = kwargs or {}
+        name = getattr(func, "__name__", "?")
         result = func(*args, **kwargs)
+        # Checked even inside layers: nn.Conv2d ends up calling conv2d here too.
+        if name in _CONVOLUTIONS:
+            self._require_batch(args, kwargs)
         if not self.inside_layer:
-            self._function(getattr(func, "__name__", "?"), (args, kwargs), result)
+            self._function(name, (args, kwargs), result)
         return result
+
+    def _require_batch(self, args: tuple, kwargs: dict) -> None:
+        """A convolution also accepts one image with no batch dimension, without complaint.
+
+        It would then read our batch as the channels and every later shape would be wrong.
+        That happens when input_size is missing a dimension.
+        """
+        data = args[0] if args else kwargs["input"]
+        weight = args[1] if len(args) > 1 else kwargs["weight"]
+        if data.dim() == weight.dim() - 1:
+            raise TraceError(
+                "a convolution read its input as one image with no batch dimension, "
+                f"in {self.location()}\n"
+                "Is input_size missing the channels? For images it is (channels, height, width)."
+            )
 
     def _function(self, name: str, arguments: Any, result: Any) -> None:
         outputs = list(_tensors(result))

@@ -1,6 +1,6 @@
 import pytest
 import torch
-from models import Residual, TinyCNN, TinyUNet, Wrapped
+from models import HandWrittenConv, Residual, TinyCNN, TinyUNet, Wrapped
 from torch import nn
 
 from cutaway import TraceError
@@ -91,9 +91,9 @@ def test_output_that_ignores_the_input_is_an_error():
         trace(Wrapped(TinyCNN(), lambda y: torch.ones(2)), (3, 32, 32))
 
 
-def test_input_size_without_channels_is_an_error():
-    # Conv2d would accept (1, 8, 8) as one unbatched image and every shape would be misread.
-    model = nn.Sequential(nn.Conv2d(1, 4, 3, padding=1))
+@pytest.mark.parametrize("model", [nn.Sequential(nn.Conv2d(1, 4, 3)), HandWrittenConv()])
+def test_input_size_without_channels_is_an_error(model):
+    # A convolution accepts (1, 8, 8) as one unbatched image, so every shape would be misread.
     with pytest.raises(TraceError, match="channels"):
         trace(model, (8, 8))
 
