@@ -161,3 +161,9 @@ def test_channels_are_followed_through_every_kind_of_move(move):
     model = Wrapped(nn.Conv2d(3, 8, 3), lambda x: torch.cat([move(x)] * 2, dim=-1))
     last = diagram(model, (3, 8, 8)).blocks[-1]
     assert (last.kind, last.channels, last.size) == ("concat", 16, (6, 6))
+
+
+def test_numbered_modules_do_not_name_stages():
+    # nn.Sequential calls its layers "0", "1", "2", which says nothing on a figure.
+    model = nn.Sequential(nn.Conv2d(3, 8, 3), nn.MaxPool2d(2), nn.Conv2d(8, 16, 3))
+    assert stage_names(diagram(model, (3, 32, 32))) == ["input", "stage 1", "stage 2", "stage 3"]

@@ -153,3 +153,14 @@ class ChannelsLast(nn.Module):
         x = self.conv(x).permute(0, 2, 3, 1)  # (1, 8, 8, 8): sizes alone can't tell which is which
         x = torch.cat([x, x], dim=3)  # 16 channels, in the last position
         return self.fc(x).permute(0, 3, 1, 2)
+
+
+class FunctionalRelu(nn.Module):
+    """A convolution followed by ReLU called as a function."""
+
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(8, 8, 3)
+
+    def forward(self, x):
+        return nn.functional.relu(self.conv(x))

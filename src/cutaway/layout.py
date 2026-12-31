@@ -22,7 +22,7 @@ _WIDTH = (6, 3.5, 56)  # width, from the number of channels
 _CIRCLE = 16  # add, concat and multiply only merge paths, so they are small circles
 
 _MARGIN = 30
-_LABEL_SPACE = 64  # under the boxes, for channel counts and stage names
+_LABEL_SPACE = 70  # under the boxes, for channel counts, repeat brackets and stage names
 _GAP = 14
 _STAGE_GAP = 30
 _CHARACTER = 7  # room to allow per character of a stage name
@@ -116,17 +116,23 @@ def layout(diagram: Diagram) -> Scene:
     x = _MARGIN
     runs = itertools.groupby(enumerate(diagram.blocks), key=lambda item: item[1].stage)
     for number, (name, run) in enumerate(runs):
-        members = [(index, _size(block)) for index, block in run]
-        span = sum(w + d * SKEW for _, (w, _, d) in members) + _GAP * (len(members) - 1)
+        members = []  # (block index, box size, extra room on each side)
+        for index, block in run:
+            size = _size(block)
+            # An unknown layer is labelled with its type, which may be wider than its box.
+            label = len(block.label) * _CHARACTER if block.kind == "other" else 0
+            members.append((index, size, max(0, (label - size[0] - size[2] * SKEW - _GAP) / 2)))
+        span = sum(w + d * SKEW + 2 * extra for _, (w, _, d), extra in members)
+        span += _GAP * (len(members) - 1)
         padding = max(0, (len(name) * _CHARACTER - span) / 2)  # a long name needs more room
         x += padding + (_STAGE_GAP if number else 0)
         start = x
-        for position, (index, (width, height, depth)) in enumerate(members):
-            x += _GAP if position else 0
+        for position, (index, (width, height, depth), extra) in enumerate(members):
+            x += (_GAP if position else 0) + extra
             # Centre the whole box, depth included, on the line y = 0.
             y = -height / 2 + depth * SKEW / 2
             boxes.append(Box(index, x, y, width, height, depth))
-            x += width + depth * SKEW
+            x += width + depth * SKEW + extra
         stages.append((name, start, x))
         x += padding
     arcs = _arcs(diagram.shortcuts, boxes)

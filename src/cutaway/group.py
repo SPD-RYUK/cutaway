@@ -160,10 +160,12 @@ def _shortcuts(drafts: list[_Draft], path: list[int]) -> tuple[list[Link], set[i
 
 
 def _module(node: Node) -> str:
-    """The top-level module a step ran in, "" for steps in the model's own forward."""
+    """The name of the top-level module a step ran in, or "" if it has none worth showing."""
     if node.scope:
-        return node.scope.split(".")[0]
-    return "" if node.name == node.type_name else node.name
+        name = node.scope.split(".")[0]
+    else:
+        name = "" if node.name == node.type_name else node.name
+    return "" if name.isdigit() else name  # nn.Sequential numbers its layers
 
 
 def _stage_names(heads: list[Node]) -> list[str]:
