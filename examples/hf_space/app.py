@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import ast
 import html
-import os
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -19,9 +17,10 @@ from cutaway import Figure, TraceError, draw
 
 Theme = Literal["light", "dark", "grayscale"]
 
-CUSTOM_CODE_ENV = "CUTAWAY_ALLOW_CUSTOM_CODE"
-ALLOW_CUSTOM_CODE = os.environ.get(CUSTOM_CODE_ENV) == "1"
 OUTPUT_DIR = Path(tempfile.mkdtemp(prefix="cutaway_hf_"))
+_MAX_LAYERS = 64
+_MAX_CHANNELS = 4096
+_MAX_KERNEL = 31
 
 
 def _double_conv2d(channels_in: int, channels_out: int) -> nn.Sequential:
@@ -153,34 +152,119 @@ MODEL_ZOO: dict[str, tuple[Callable[[], nn.Module], str]] = {
     "1D Audio CNN (Conv1d)": (AudioCNN1D, "1, 16000"),
 }
 
-DEFAULT_CUSTOM_CODE = """\
-import torch
-from torch import nn
-
-
-class TinyCNN(nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.features = nn.Sequential(
-            nn.Conv2d(3, 32, kernel_size=3, padding=1),
-            nn.BatchNorm2d(32),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-            nn.Conv2d(32, 64, kernel_size=3, padding=1),
-            nn.BatchNorm2d(64),
-            nn.ReLU(),
-            nn.AdaptiveAvgPool2d(1),
-        )
-        self.head = nn.Linear(64, 10)
-
-    def forward(self, x):
-        x = self.features(x)
-        return self.head(torch.flatten(x, 1))
-
-
-model = TinyCNN()
-input_size = (3, 32, 32)
+DEFAULT_CUSTOM_SPEC = """\
+# One layer per line (blank lines and # comments are ignored).
+# Supported: conv, deconv, bn, relu, gelu, silu, pool, avgpool, upsample, dropout, flatten, linear
+conv 3 32 k=3 s=1 p=1
+bn 32
+relu
+pool k=2
+conv 32 64 k=3 s=1 p=1
+bn 64
+relu
+avgpool size=1
+flatten
+linear 64 10
 """
+
+
+def _parse_int(value: str, *, label: str, minimum: int = 0, maximum: int = _MAX_CHANNELS) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise ValueError(f"{label} must be an integer, got {value!r}.") from exc
+    if not (minimum <= parsed <= maximum):
+        raise ValueError(f"{label} must be between {minimum} and {maximum}, got {parsed}.")
+    return parsed
+
+
+def _parse_kv(tokens: list[str], allowed: set[str]) -> dict[str, str]:
+    options: dict[str, str] = {}
+    for token in tokens:
+        if "=" not in token:
+            raise ValueError(f"Expected key=value option, got {token!r}.")
+        key, val = token.split("=", 1)
+        if key not in allowed:
+            valid = ", ".join(sorted(allowed))
+            raise ValueError(f"Unknown option {key!r} (expected one of: {valid}).")
+        options[key] = val
+    return options
+
+
+def _build_custom_cnn(spec: str) -> nn.Sequential:
+    layers: list[nn.Module] = []
+    for lineno, raw_line in enumerate(spec.splitlines(), start=1):
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if len(layers) >= _MAX_LAYERS:
+            raise ValueError(f"Custom builder supports at most {_MAX_LAYERS} layers.")
+        parts = line.split()
+        op = parts[0].lower()
+        rest = parts[1:]
+        try:
+            if op in ("conv", "deconv"):
+                if len(rest) < 2:
+                    raise ValueError(f"`{op}` requires <in_ch> <out_ch> [k=..] [s=..] [p=..].")
+                in_ch = _parse_int(rest[0], label="in_ch", minimum=1)
+                out_ch = _parse_int(rest[1], label="out_ch", minimum=1)
+                opts = _parse_kv(rest[2:], {"k", "s", "p"})
+                default_k, default_s, default_p = (3, 1, 1) if op == "conv" else (2, 2, 0)
+                k = _parse_int(
+                    opts.get("k", str(default_k)), label="k", minimum=1, maximum=_MAX_KERNEL
+                )
+                s = _parse_int(
+                    opts.get("s", str(default_s)), label="s", minimum=1, maximum=_MAX_KERNEL
+                )
+                p = _parse_int(
+                    opts.get("p", str(default_p)), label="p", minimum=0, maximum=_MAX_KERNEL
+                )
+                cls = nn.Conv2d if op == "conv" else nn.ConvTranspose2d
+                layers.append(cls(in_ch, out_ch, kernel_size=k, stride=s, padding=p))
+            elif op == "bn":
+                if len(rest) != 1:
+                    raise ValueError("`bn` requires <channels>.")
+                layers.append(nn.BatchNorm2d(_parse_int(rest[0], label="channels", minimum=1)))
+            elif op == "relu" and not rest:
+                layers.append(nn.ReLU())
+            elif op == "gelu" and not rest:
+                layers.append(nn.GELU())
+            elif op == "silu" and not rest:
+                layers.append(nn.SiLU())
+            elif op == "pool":
+                opts = _parse_kv(rest, {"k", "s"})
+                k = _parse_int(opts.get("k", "2"), label="k", minimum=1, maximum=_MAX_KERNEL)
+                s = _parse_int(opts.get("s", str(k)), label="s", minimum=1, maximum=_MAX_KERNEL)
+                layers.append(nn.MaxPool2d(kernel_size=k, stride=s))
+            elif op == "avgpool":
+                opts = _parse_kv(rest, {"size"})
+                size = _parse_int(opts.get("size", "1"), label="size", minimum=1, maximum=64)
+                layers.append(nn.AdaptiveAvgPool2d(size))
+            elif op == "upsample":
+                opts = _parse_kv(rest, {"scale"})
+                scale = _parse_int(opts.get("scale", "2"), label="scale", minimum=1, maximum=16)
+                layers.append(nn.Upsample(scale_factor=scale))
+            elif op == "dropout":
+                opts = _parse_kv(rest, {"p"})
+                prob = float(opts.get("p", "0.1"))
+                if not (0.0 <= prob < 1.0):
+                    raise ValueError(f"dropout p must be in [0, 1), got {prob}.")
+                layers.append(nn.Dropout(p=prob))
+            elif op == "flatten" and not rest:
+                layers.append(nn.Flatten())
+            elif op == "linear":
+                if len(rest) != 2:
+                    raise ValueError("`linear` requires <in_features> <out_features>.")
+                in_f = _parse_int(rest[0], label="in_features", minimum=1, maximum=65536)
+                out_f = _parse_int(rest[1], label="out_features", minimum=1, maximum=65536)
+                layers.append(nn.Linear(in_f, out_f))
+            else:
+                raise ValueError(f"Unsupported layer syntax: {line!r}")
+        except ValueError as exc:
+            raise ValueError(f"Line {lineno}: {exc}") from exc
+    if not layers:
+        raise ValueError("Add at least one layer to the spec.")
+    return nn.Sequential(*layers)
 
 
 def _parse_input_size(raw: str) -> tuple[int, ...]:
@@ -188,13 +272,15 @@ def _parse_input_size(raw: str) -> tuple[int, ...]:
     if not cleaned:
         raise ValueError("Input size cannot be empty. Example: 3, 224, 224")
     if cleaned.startswith("(") and cleaned.endswith(")"):
-        parsed = ast.literal_eval(cleaned)
-        if not isinstance(parsed, tuple) or not all(isinstance(d, int) and d > 0 for d in parsed):
-            raise ValueError("Input size must be positive integers, e.g. (3, 224, 224).")
-        return parsed
+        cleaned = cleaned[1:-1]
     parts = [p.strip() for p in cleaned.split(",") if p.strip()]
-    dims = tuple(int(p) for p in parts)
-    if not dims or any(d <= 0 for d in dims):
+    if not parts:
+        raise ValueError("Input size must contain positive integers, e.g. 3, 224, 224.")
+    try:
+        dims = tuple(int(p) for p in parts)
+    except ValueError as exc:
+        raise ValueError("Input size must contain positive integers, e.g. 3, 224, 224.") from exc
+    if any(d <= 0 for d in dims):
         raise ValueError("Input size must contain positive integers, e.g. 3, 224, 224.")
     return dims
 
@@ -227,19 +313,17 @@ def _error_html(message: str) -> str:
 def _export_figure(
     figure: Figure,
     *,
-    stem: str,
     theme: str,
     transparent: bool,
     tex_mode: str,
 ) -> tuple[str, str, str, str, str]:
-    safe_stem = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in stem.lower()).strip("_")
-    safe_stem = safe_stem or "diagram"
     standalone = tex_mode == "Standalone"
+    run_dir = Path(tempfile.mkdtemp(dir=OUTPUT_DIR))
 
-    svg_path = OUTPUT_DIR / f"{safe_stem}.svg"
-    png_path = OUTPUT_DIR / f"{safe_stem}.png"
-    pdf_path = OUTPUT_DIR / f"{safe_stem}.pdf"
-    tex_path = OUTPUT_DIR / f"{safe_stem}.tex"
+    svg_path = run_dir / "diagram.svg"
+    png_path = run_dir / "diagram.png"
+    pdf_path = run_dir / "diagram.pdf"
+    tex_path = run_dir / "diagram.tex"
 
     figure.save(svg_path)
     figure.save(png_path, scale=2)
@@ -280,7 +364,6 @@ def render_zoo_model(
         )
         preview, svg_p, png_p, pdf_p, tex_p = _export_figure(
             figure,
-            stem=model_name,
             theme=theme,
             transparent=transparent,
             tex_mode=tex_mode,
@@ -291,8 +374,9 @@ def render_zoo_model(
         return _error_html(str(exc)), None, None, None, None, f"Error: {exc}"
 
 
-def render_custom_code(
-    code: str,
+def render_custom_spec(
+    spec: str,
+    input_size_text: str,
     title: str,
     collapse: bool,
     theme: Theme,
@@ -300,28 +384,9 @@ def render_custom_code(
     show_kernels: bool,
     tex_mode: str,
 ) -> tuple[str, str | None, str | None, str | None, str | None, str]:
-    if not ALLOW_CUSTOM_CODE:
-        msg = (
-            f"Custom code execution is disabled on this server for safety. "
-            f"Set {CUSTOM_CODE_ENV}=1 only in a trusted or isolated sandbox, "
-            "or run cutaway locally / in Google Colab."
-        )
-        return _error_html(msg), None, None, None, None, msg
-
-    namespace: dict[str, object] = {}
     try:
-        exec(compile(code, "<custom_module>", "exec"), namespace)  # noqa: S102
-        model = namespace.get("model")
-        input_size = namespace.get("input_size")
-        if not isinstance(model, nn.Module):
-            raise ValueError("Define a variable named `model` that is a torch.nn.Module.")
-        if not isinstance(input_size, (tuple, list, torch.Tensor)):
-            raise ValueError(
-                "Define `input_size` as a tuple of positive ints or a batched torch.Tensor."
-            )
-        if isinstance(input_size, list):
-            input_size = tuple(input_size)
-
+        input_size = _parse_input_size(input_size_text)
+        model = _build_custom_cnn(spec)
         figure = draw(
             model,
             input_size,
@@ -333,19 +398,13 @@ def render_custom_code(
         )
         preview, svg_p, png_p, pdf_p, tex_p = _export_figure(
             figure,
-            stem=title.strip() or "custom_model",
             theme=theme,
             transparent=transparent,
             tex_mode=tex_mode,
         )
-        shape_info = (
-            f"tensor{tuple(input_size.shape)}"
-            if isinstance(input_size, torch.Tensor)
-            else str(input_size)
-        )
-        status = f"Rendered custom model with input_size={shape_info}."
+        status = f"Rendered custom CNN ({len(model)} layers) at input_size={input_size}."
         return preview, svg_p, png_p, pdf_p, tex_p, status
-    except Exception as exc:  # noqa: BLE001
+    except (TraceError, ValueError, RuntimeError) as exc:
         return _error_html(str(exc)), None, None, None, None, f"Error: {exc}"
 
 
@@ -413,27 +472,21 @@ def build_demo() -> gr.Blocks:
                     outputs=[zoo_preview, zoo_svg, zoo_png, zoo_pdf, zoo_tex, zoo_status],
                 )
 
-            with gr.Tab("Custom nn.Module"):
-                notice = (
-                    f"**Execution enabled** (`{CUSTOM_CODE_ENV}=1`). "
-                    "Only run trusted code in an isolated environment."
-                    if ALLOW_CUSTOM_CODE
-                    else (
-                        "**Safety notice:** Running arbitrary Python is **disabled by default** "
-                        f"on public deployments. Set `{CUSTOM_CODE_ENV}=1` only in a trusted, "
-                        "isolated sandbox—or install `cutaway` locally / use the quickstart "
-                        "notebook in Google Colab."
-                    )
+            with gr.Tab("Custom CNN Builder"):
+                gr.Markdown(
+                    "Describe a sequential 2D CNN safely with one layer per line (no arbitrary "
+                    "Python execution). For full custom `nn.Module` classes with skip connections, "
+                    "run `cutaway` locally or open `examples/cutaway_quickstart.ipynb` in Colab."
                 )
-                gr.Markdown(notice)
 
-                custom_code = gr.Code(
-                    value=DEFAULT_CUSTOM_CODE,
-                    language="python",
-                    label="Define `model` (nn.Module) and `input_size`",
-                    lines=22,
+                custom_spec = gr.Textbox(
+                    value=DEFAULT_CUSTOM_SPEC,
+                    label="Layer specification (up to 64 layers)",
+                    lines=14,
                 )
-                custom_title = gr.Textbox(value="TinyCNN", label="Title")
+                with gr.Row():
+                    custom_input = gr.Textbox(value="3, 32, 32", label="Input size (no batch dim)")
+                    custom_title = gr.Textbox(value="TinyCNN", label="Title")
 
                 with gr.Row():
                     custom_collapse = gr.Checkbox(value=True, label="Collapse repeated blocks (×N)")
@@ -450,7 +503,7 @@ def build_demo() -> gr.Blocks:
                         label=".tex export",
                     )
 
-                custom_btn = gr.Button("Render custom module", variant="primary")
+                custom_btn = gr.Button("Render custom CNN", variant="primary")
                 custom_status = gr.Textbox(label="Status", interactive=False)
                 custom_preview = gr.HTML(label="Interactive SVG preview")
 
@@ -461,9 +514,10 @@ def build_demo() -> gr.Blocks:
                     custom_tex = gr.File(label="LaTeX / TikZ (.tex)")
 
                 custom_btn.click(
-                    fn=render_custom_code,
+                    fn=render_custom_spec,
                     inputs=[
-                        custom_code,
+                        custom_spec,
+                        custom_input,
                         custom_title,
                         custom_collapse,
                         custom_theme,
