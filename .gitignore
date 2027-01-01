@@ -1,11 +1,18 @@
 __pycache__/
 *.py[cod]
+*.egg-info/
 .venv/
 .pytest_cache/
 .ruff_cache/
+.coverage
+htmlcov/
 build/
 dist/
 out/
+# LaTeX build byproducts
+*.aux
+*.log
+*.pdf
 # local notes
 /docs/
 .DS_Store

@@ -1,0 +1,143 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      - name: Verify tag matches pyproject.toml version
+        id: version
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          uv run --no-sync python - <<'PY'
+          import os
+          import pathlib
+          import re
+          import tomllib
+          from packaging.version import Version
+
+          with open("pyproject.toml", "rb") as f:
+              raw_version = tomllib.load(f)["project"]["version"]
+          tag = os.environ["TAG_NAME"]
+          if not tag.startswith("v"):
+              raise SystemExit(f"Release tag {tag!r} must start with 'v'")
+
+          pkg_ver = Version(raw_version)
+          tag_ver = Version(tag.removeprefix("v"))
+          if tag_ver != pkg_ver:
+              raise SystemExit(
+                  f"Tag {tag!r} ({tag_ver}) does not match pyproject.toml "
+                  f"version {raw_version!r} ({pkg_ver})"
+              )
+
+          prerelease = tag_ver.is_prerelease or tag_ver.is_devrelease
+          if not prerelease:
+              cff = pathlib.Path("CITATION.cff").read_text(encoding="utf-8")
+              match = re.search(r"^version:\s*(.+)$", cff, re.M)
+              if match and Version(match.group(1).strip().strip("\"'")) != pkg_ver:
+                  print(
+                      f"::warning::CITATION.cff version ({match.group(1).strip()}) "
+                      f"differs from pyproject.toml ({raw_version})"
+                  )
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"prerelease={'true' if prerelease else 'false'}\n")
+          print(f"Verified release tag {tag} (version={pkg_ver}, prerelease={prerelease})")
+          PY
+      - run: uv run --no-sync ruff check
+      - run: uv run --no-sync ruff format --check
+      - run: uv run --no-sync ty check
+      - run: uv run --no-sync pytest -q
+      - run: uv build
+      - name: Verify built wheel
+        run: |
+          uv sync --locked --no-dev --no-install-project
+          uv pip install --python .venv/bin/python --no-deps dist/*.whl
+          uv run --no-sync python - <<'PY'
+          import importlib.resources as res
+          import pathlib
+          import tempfile
+          import torch.nn as nn
+          import cutaway
+
+          assert "site-packages" in (cutaway.__file__ or ""), cutaway.__file__
+          assert set(cutaway.__all__) == {"Figure", "TraceError", "draw"}
+          assert res.files("cutaway").joinpath("py.typed").is_file()
+          fig = cutaway.draw(nn.Sequential(nn.Conv2d(3, 8, 3, padding=1), nn.ReLU()), (3, 16, 16))
+          with tempfile.TemporaryDirectory() as tmp:
+              out = pathlib.Path(tmp)
+              assert fig.save(out / "a.svg").read_text(encoding="utf-8").startswith("<svg")
+              assert fig.save(out / "a.png").read_bytes()[:4] == b"\x89PNG"
+              assert r"\begin{tikzpicture}" in fig.save(out / "a.tex").read_text(encoding="utf-8")
+          PY
+      - name: Generate SHA-256 checksums
+        run: |
+          cd dist
+          sha256sum *.whl *.tar.gz > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist
+          path: dist/
+
+  github-release:
+    needs: verify-and-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist/
+      - name: Verify checksums and create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+          IS_PRERELEASE: ${{ needs.verify-and-build.outputs.prerelease }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          args=(--verify-tag --generate-notes)
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$TAG_NAME" dist/*.whl dist/*.tar.gz dist/SHA256SUMS.txt "${args[@]}"
+
+  pypi-publish:
+    needs: [verify-and-build, github-release]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/cutaway
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist
+          path: dist/
+      - name: Verify checksums and stage distributions for PyPI
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+          mkdir -p pypi-dist
+          cp dist/*.whl dist/*.tar.gz pypi-dist/
+      - name: Publish package distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: pypi-dist/
+          verify-metadata: true
+          attestations: true

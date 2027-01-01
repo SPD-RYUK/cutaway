@@ -1,0 +1,65 @@
+name: Bug report
+description: Report a crash, wrong channel/shape count, or broken SVG/PNG/TikZ output.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug in cutaway. A small self-contained PyTorch snippet makes it much faster to fix.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected cutaway to draw or raise.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproducible example
+      description: Include the model definition (or torchvision/timm constructor), `input_size`, and `draw(...)` call.
+      render: python
+      placeholder: |
+        import torch.nn as nn
+        from cutaway import draw
+
+        model = nn.Sequential(nn.Conv2d(3, 16, 3, padding=1), nn.ReLU())
+        draw(model, input_size=(3, 32, 32)).save("out.svg")
+    validations:
+      required: true
+
+  - type: dropdown
+    id: output_format
+    attributes:
+      label: Output format affected
+      multiple: true
+      options:
+        - Tracing / draw()
+        - SVG (.svg)
+        - PNG (.png)
+        - LaTeX / TikZ (.tex)
+        - Jupyter display (_repr_svg_)
+    validations:
+      required: true
+
+  - type: textarea
+    id: traceback
+    attributes:
+      label: Error message or traceback
+      description: Paste any `TraceError`, `RuntimeError`, `pdflatex` log, or unexpected output.
+      render: shell
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Python version, PyTorch version, and cutaway commit or version.
+      placeholder: |
+        - OS: macOS / Ubuntu / Windows
+        - Python: 3.12
+        - PyTorch: 2.x
+        - cutaway: 0.1.0 (or git SHA)
+    validations:
+      required: true

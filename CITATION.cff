@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+title: cutaway
+message: "If you use cutaway figures in a paper or presentation, please cite it using this metadata."
+type: software
+authors:
+  - family-names: Dixit
+    given-names: Saatvik P
+repository-code: "https://github.com/SPD-RYUK/cutaway"
+abstract: "Draw a PyTorch CNN as a 3D architecture diagram with one line of Python. Exports SVG, PNG, and LaTeX (TikZ) from a single forward pass."
+keywords:
+  - pytorch
+  - deep-learning
+  - neural-networks
+  - cnn
+  - visualization
+  - diagrams
+  - svg
+  - tikz
+license: MIT
+version: 0.1.0
