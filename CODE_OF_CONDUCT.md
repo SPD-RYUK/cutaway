@@ -60,8 +60,9 @@ representative at an offline or online event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the project maintainer listed in [MAINTAINERS.md](MAINTAINERS.md)
-via GitHub (`@SPD-RYUK`). All complaints will be reviewed and investigated
-promptly and fairly.
+at [Saatvik.p.dixit@gmail.com](mailto:Saatvik.p.dixit@gmail.com) or via GitHub
+(`@SPD-RYUK`). All complaints will be reviewed and investigated promptly and
+fairly.
 
 All project maintainers are obligated to respect the privacy and security of the
 reporter of any incident.
