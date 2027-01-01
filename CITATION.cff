@@ -6,7 +6,7 @@ authors:
   - family-names: Dixit
     given-names: Saatvik P
 repository-code: "https://github.com/SPD-RYUK/cutaway"
-abstract: "Draw a PyTorch CNN as a 3D architecture diagram with one line of Python. Exports SVG, PNG, and LaTeX (TikZ) from a single forward pass."
+abstract: "Draw a PyTorch CNN as a 3D architecture diagram with one line of Python. Exports SVG, PNG, PDF, and LaTeX (TikZ) from a single forward pass."
 keywords:
   - pytorch
   - deep-learning
@@ -15,6 +15,7 @@ keywords:
   - visualization
   - diagrams
   - svg
+  - pdf
   - tikz
 license: MIT
-version: 0.1.0
+version: 0.2.0
