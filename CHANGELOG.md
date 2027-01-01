@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.0] - 2027-01-01
+
 ### Added
 
 - Zero-dependency vector PDF 1.4 exporter (`cutaway.pdf`) available via `Figure.pdf` and
@@ -67,5 +69,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Escape LaTeX-unsafe characters (`×`, `→`, `_`, `%`, etc.) in TikZ output and prevent colliding
   unknown-layer and shortcut labels.
 
-[Unreleased]: https://github.com/SPD-RYUK/cutaway/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/SPD-RYUK/cutaway/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/SPD-RYUK/cutaway/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/SPD-RYUK/cutaway/releases/tag/v0.1.0
