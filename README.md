@@ -2,15 +2,15 @@
 
 [![CI](https://github.com/SPD-RYUK/cutaway/actions/workflows/ci.yml/badge.svg)](https://github.com/SPD-RYUK/cutaway/actions/workflows/ci.yml)
 ![Python 3.10 or newer](https://img.shields.io/badge/python-3.10%2B-blue)
-[![MIT license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![MIT license](https://img.shields.io/badge/license-MIT-green)](https://github.com/SPD-RYUK/cutaway/blob/main/LICENSE)
 
 cutaway draws a PyTorch CNN as a 3D diagram you can put in a paper or on a slide. It runs your
 model once on a blank image and draws each step. The channel counts and image sizes in the
 figure are the ones that run produced.
 
-[![A sealed box marked resnet18() is cut open along Section A-A to reveal all 26 ResNet-18 blocks and 7 residual shortcuts in 3D, then transitions into the exact diagram cutaway saves.](gallery/media/demo.gif)](gallery/media/demo.mp4)
+https://github.com/user-attachments/assets/c6b13d2f-a54d-4530-b4c5-b05c86ea358f
 
-> [Watch the full-quality demo with audio (MP4 — 1280×720, 30 fps, 16 s)](gallery/media/demo.mp4)
+> If the inline player doesn't load, [watch or download the demo (MP4 — 1280×720, 30 fps, 16 s)](https://github.com/SPD-RYUK/cutaway/blob/main/gallery/media/demo.mp4).
 
 ```python
 from cutaway import draw
@@ -92,17 +92,17 @@ GitHub shrinks these to fit the page. Click one to open it at full size.
 
 **VGG-16**
 
-![VGG-16 diagram](gallery/figures/vgg16.svg)
+![VGG-16 diagram](https://raw.githubusercontent.com/SPD-RYUK/cutaway/main/gallery/figures/vgg16.svg)
 
 **ResNet-18**
 
-![ResNet-18 diagram](gallery/figures/resnet18.svg)
+![ResNet-18 diagram](https://raw.githubusercontent.com/SPD-RYUK/cutaway/main/gallery/figures/resnet18.svg)
 
 **U-Net**
 
-![U-Net diagram](gallery/figures/unet.svg)
+![U-Net diagram](https://raw.githubusercontent.com/SPD-RYUK/cutaway/main/gallery/figures/unet.svg)
 
-[gallery/figures](gallery/figures) has each of these, and ResNet-50, as SVG, PNG, and TikZ.
+[gallery/figures](https://github.com/SPD-RYUK/cutaway/tree/main/gallery/figures) has each of these, and ResNet-50, as SVG, PNG, and TikZ.
 
 ## Read a diagram
 
@@ -161,7 +161,7 @@ flowchart LR
 4. `drawing.py` makes one list of shapes and labels. `svg.py` and `tikz.py` write that list
    out, and `resvg-py` turns the SVG into a PNG.
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the full module map and design invariants.
+See [ARCHITECTURE.md](https://github.com/SPD-RYUK/cutaway/blob/main/ARCHITECTURE.md) for the full module map and design invariants.
 
 ## Troubleshooting & FAQ
 
@@ -184,7 +184,7 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for the full module map and design invari
   `lmodern`, and `tikz`. On Debian/Ubuntu, install
   `texlive-latex-extra texlive-pictures lmodern`, then run `pdflatex figure.tex`.
 
-For more help, see [SUPPORT.md](SUPPORT.md).
+For more help, see [SUPPORT.md](https://github.com/SPD-RYUK/cutaway/blob/main/SUPPORT.md).
 
 ## Development
 
@@ -218,14 +218,14 @@ uv run python gallery/video/export.py ~/raea/cutaway/demo
 cd ~/raea/cutaway/demo && raea render scene.tsx demo.mp4
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on tests, commits, and pull requests.
+See [CONTRIBUTING.md](https://github.com/SPD-RYUK/cutaway/blob/main/CONTRIBUTING.md) for guidelines on tests, commits, and pull requests.
 
 ## Project docs & governance
 
-- [Architecture](ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
-- [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security Policy](SECURITY.md) · [Support](SUPPORT.md) · [Maintainers](MAINTAINERS.md)
+- [Architecture](https://github.com/SPD-RYUK/cutaway/blob/main/ARCHITECTURE.md) · [Changelog](https://github.com/SPD-RYUK/cutaway/blob/main/CHANGELOG.md) · [Roadmap](https://github.com/SPD-RYUK/cutaway/blob/main/ROADMAP.md)
+- [Contributing](https://github.com/SPD-RYUK/cutaway/blob/main/CONTRIBUTING.md) · [Code of Conduct](https://github.com/SPD-RYUK/cutaway/blob/main/CODE_OF_CONDUCT.md) · [Security Policy](https://github.com/SPD-RYUK/cutaway/blob/main/SECURITY.md) · [Support](https://github.com/SPD-RYUK/cutaway/blob/main/SUPPORT.md) · [Maintainers](https://github.com/SPD-RYUK/cutaway/blob/main/MAINTAINERS.md)
 - **Citing cutaway:** If you use cutaway diagrams in a paper, use GitHub's **Cite this
-  repository** button or [CITATION.cff](CITATION.cff).
+  repository** button or [CITATION.cff](https://github.com/SPD-RYUK/cutaway/blob/main/CITATION.cff).
 
 ## Credits
 
@@ -235,4 +235,4 @@ The look follows [PlotNeuralNet](https://github.com/HarisIqbal88/PlotNeuralNet) 
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/SPD-RYUK/cutaway/blob/main/LICENSE)

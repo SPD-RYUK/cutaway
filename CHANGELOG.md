@@ -19,7 +19,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - SVG, 2× PNG (`resvg-py` with font availability guard), and standalone LaTeX/TikZ (`cutaway.tikz`)
   exporters via `cutaway.draw()` and `Figure.save()`, plus inline Jupyter display (`_repr_svg_`).
 - Reference gallery (`gallery/figures/`) for VGG-16, ResNet-18, ResNet-50, and U-Net, plus an
-  animated ResNet-18 hero demo video (`gallery/media/demo.mp4` and `demo.gif`) generated from
+  animated ResNet-18 hero demo video (`gallery/media/demo.mp4`) generated from
   cutaway's own layout data.
 - PEP 561 `py.typed` marker for downstream type checking.
 - CI workflows for Python 3.10–3.13 tests, `ruff`, `ty`, package build verification, `pdflatex`

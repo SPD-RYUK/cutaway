@@ -60,5 +60,5 @@ flowchart LR
   with `pdflatex` to verify LaTeX validity.
 - `gallery/video/export.py` extracts cutaway's exact ResNet-18 layout, colors, and saved PNG into a
   [raea](https://github.com/shinyobjectz/raea) project (`scene.tsx`, `audio.ts`, `textures.ts`,
-  `data.ts`, `figure.png`, `shell-front.png`) to render `gallery/media/demo.mp4` and `demo.gif`.
+  `data.ts`, `figure.png`, `shell-front.png`) to render `gallery/media/demo.mp4`.
   `tests/test_video.py` verifies the exported geometry matches cutaway's live ResNet-18 output.
