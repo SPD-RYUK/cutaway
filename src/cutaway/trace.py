@@ -41,14 +41,15 @@ _MODULE_KINDS = _table(
     {
         "conv": "Conv1d Conv2d Conv3d",
         "deconv": "ConvTranspose1d ConvTranspose2d ConvTranspose3d",
-        "norm": "_NormBase LayerNorm GroupNorm LocalResponseNorm FrozenBatchNorm2d",
-        "act": "ReLU ReLU6 LeakyReLU PReLU RReLU ELU SELU CELU GELU SiLU Mish Sigmoid "
+        "norm": "_NormBase LayerNorm LayerNorm2d GroupNorm RMSNorm LocalResponseNorm "
+        "FrozenBatchNorm2d",
+        "act": "ReLU ReLU6 LeakyReLU PReLU RReLU ELU SELU CELU GELU SiLU Swish Mish Sigmoid "
         "Hardsigmoid Tanh Hardtanh Hardswish Softmax Softmax2d LogSoftmax Softplus "
         "Softsign LogSigmoid GLU",
         "pool": "_MaxPoolNd _AvgPoolNd _AdaptiveMaxPoolNd _AdaptiveAvgPoolNd _LPPoolNd "
-        "FractionalMaxPool2d FractionalMaxPool3d",
+        "FractionalMaxPool2d FractionalMaxPool3d SelectAdaptivePool2d",
         "linear": "Linear",
-        "dropout": "_DropoutNd StochasticDepth",
+        "dropout": "_DropoutNd StochasticDepth DropPath",
         "upsample": "Upsample _MaxUnpoolNd",
         "reshape": "Flatten Unflatten",
     }
@@ -96,10 +97,12 @@ _ARITHMETIC = frozenset(
 
 def _module_kind(module: nn.Module) -> Kind | None:
     for cls in type(module).__mro__:
-        # Only torch's own classes: models often call a block of theirs "Upsample" or "Linear".
+        # Only known library classes: models often call a block of theirs "Upsample" or "Linear".
         if cls.__name__ in _MODULE_KINDS and cls.__module__.split(".")[0] in (
             "torch",
             "torchvision",
+            "timm",
+            "segmentation_models_pytorch",
         ):
             return _MODULE_KINDS[cls.__name__]
     return None
@@ -107,7 +110,26 @@ def _module_kind(module: nn.Module) -> Kind | None:
 
 def _is_layer(module: nn.Module) -> bool:
     """A layer is drawn as one thing: whatever it does inside is not recorded."""
-    return _module_kind(module) is not None or not any(module.children())
+    kind = _module_kind(module)
+    # Fused norm+act containers (e.g. timm's BatchNormAct2d) carry an activation child.
+    if kind == "norm" and any(not isinstance(child, nn.Identity) for child in module.children()):
+        return False
+    return kind is not None or not any(module.children())
+
+
+def _normalize_stride(value: Any, dims: int) -> tuple[int, ...]:
+    if value is None:
+        return (1,) * dims
+    if isinstance(value, numbers.Integral):
+        return (int(value),) * dims
+    if isinstance(value, tuple | list):
+        return tuple(int(v) for v in value)
+    return (1,) * dims
+
+
+def _call_stride(args: tuple, kwargs: dict, dims: int) -> tuple[int, ...]:
+    raw = kwargs["stride"] if "stride" in kwargs else (args[3] if len(args) > 3 else None)
+    return _normalize_stride(raw, dims)
 
 
 def _weight(args: tuple, kwargs: dict) -> torch.Tensor:
@@ -213,6 +235,10 @@ class _Recorder(TorchFunctionMode):
             self._carry(_tensors((args, kwargs)), _tensors(output))
             return
         convolves = kind in ("conv", "deconv")
+        kernel = tuple(getattr(module, "kernel_size", ())) if convolves else ()
+        stride = (
+            _normalize_stride(getattr(module, "stride", None), len(kernel)) if convolves else ()
+        )
         self._record(
             kind,
             path or type_name,
@@ -220,8 +246,9 @@ class _Recorder(TorchFunctionMode):
             _tensors((args, kwargs)),
             _tensors(output),
             path.rpartition(".")[0],
-            tuple(getattr(module, "kernel_size", ())) if convolves else (),
+            kernel,
             _module_config(module) if convolves else "",
+            stride,
         )
 
     def __torch_function__(self, func, types, args=(), kwargs=None):
@@ -314,7 +341,8 @@ class _Recorder(TorchFunctionMode):
         convolves = name in _CONVOLUTIONS
         kernel = tuple(_weight(args, kwargs).shape[2:]) if convolves else ()
         config = _call_config(args, kwargs) if convolves else ""
-        self._record(kind, name, name, operands, outputs, self._scope(), kernel, config)
+        stride = _call_stride(args, kwargs, len(kernel)) if convolves else ()
+        self._record(kind, name, name, operands, outputs, self._scope(), kernel, config, stride)
 
     def _record(
         self,
@@ -326,6 +354,7 @@ class _Recorder(TorchFunctionMode):
         scope: str,
         kernel: tuple[int, ...],
         config: str,
+        stride: tuple[int, ...] = (),
     ) -> None:
         given = list(inputs)
         sources = self.sources(given)
@@ -344,6 +373,7 @@ class _Recorder(TorchFunctionMode):
             kernel,
             config,
             self.axes.get(id(first)) or axes.usual(first.dim()),
+            stride,
         )
         self.nodes.append(node)
         for tensor in results:
@@ -370,9 +400,17 @@ class _Recorder(TorchFunctionMode):
         self.alive.append(tensor)
 
 
-def _blank_input(model: nn.Module, input_size: tuple[int, ...]) -> torch.Tensor:
-    """A batch of one, all zeros, on the model's device and in its precision."""
+def _blank_input(model: nn.Module, input_size: tuple[int, ...] | torch.Tensor) -> torch.Tensor:
+    """A batch of one, all zeros, or the caller's tensor on the model's device and precision."""
     weight = next(itertools.chain(model.parameters(), model.buffers()), None)
+    if isinstance(input_size, torch.Tensor):
+        tensor = input_size.detach()
+        if weight is None:
+            return tensor
+        dtype = (
+            weight.dtype if weight.dtype.is_floating_point and tensor.is_floating_point() else None
+        )
+        return tensor.to(device=weight.device, dtype=dtype)
     if weight is None:
         return torch.zeros(1, *input_size)
     dtype = weight.dtype if weight.dtype.is_floating_point else None
@@ -380,6 +418,13 @@ def _blank_input(model: nn.Module, input_size: tuple[int, ...]) -> torch.Tensor:
 
 
 def _require_shape(input_size: object) -> None:
+    if isinstance(input_size, torch.Tensor):
+        if input_size.ndim < 1 or not all(n > 0 for n in input_size.shape):
+            raise TraceError(
+                "input_size tensor should have at least 1 dimension and all positive sizes. "
+                f"Got shape {tuple(input_size.shape)!r}."
+            )
+        return
     if not (
         isinstance(input_size, tuple | list)
         and input_size
@@ -391,6 +436,15 @@ def _require_shape(input_size: object) -> None:
         )
 
 
+def _leading_batch_hint(input_size: tuple[int, ...] | torch.Tensor) -> str:
+    if isinstance(input_size, tuple | list) and len(input_size) == 4 and input_size[0] == 1:
+        return (
+            f"Did you include the batch size? Pass {tuple(input_size[1:])} "
+            "without a leading 1, or pass a batched torch.Tensor directly."
+        )
+    return ""
+
+
 def _restore(buffers: list[tuple[torch.Tensor, torch.Tensor]]) -> None:
     """Put back any buffer the forward pass wrote to: batch_norm(training=True) ignores eval."""
     with torch.no_grad():
@@ -399,8 +453,8 @@ def _restore(buffers: list[tuple[torch.Tensor, torch.Tensor]]) -> None:
                 buffer.copy_(before)
 
 
-def trace(model: nn.Module, input_size: tuple[int, ...]) -> Graph:
-    """Run one blank input of shape ``(1, *input_size)`` through the model and record it.
+def trace(model: nn.Module, input_size: tuple[int, ...] | torch.Tensor) -> Graph:
+    """Run one blank input of shape ``(1, *input_size)`` (or a batched tensor) through the model.
 
     The model is left as it was. It runs in eval mode without gradients, then every
     module gets its own training flag back.
@@ -429,13 +483,25 @@ def trace(model: nn.Module, input_size: tuple[int, ...]) -> Graph:
         try:
             with torch.no_grad(), recorder:
                 result = model(blank)
-        except TraceError:
+        except TraceError as error:
+            hint = _leading_batch_hint(input_size)
+            if hint and "Did you include the batch size?" not in str(error):
+                raise TraceError(f"{error}\n{hint}") from error
             raise
         except Exception as error:
+            hint = _leading_batch_hint(input_size)
+            if hint:
+                detail = hint
+            elif isinstance(input_size, torch.Tensor):
+                detail = (
+                    f"Check that input tensor of shape {tuple(input_size.shape)} fits your model."
+                )
+            else:
+                detail = (
+                    f"Check that input_size={input_size} fits your model (without the batch size)."
+                )
             raise TraceError(
-                f"the forward pass failed in {recorder.location()}\n"
-                f"Check that input_size={input_size} fits your model (without the batch size).\n"
-                f"PyTorch said: {error}"
+                f"the forward pass failed in {recorder.location()}\n{detail}\nPyTorch said: {error}"
             ) from error
     finally:
         recorder.detach()

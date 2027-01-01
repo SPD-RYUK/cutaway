@@ -42,6 +42,35 @@ def test_save_writes_tex(tmp_path):
     assert fig.save(tmp_path / "a.tex").read_text(encoding="utf-8") == fig.tikz
 
 
+def test_tikz_snippet_is_embeddable(tmp_path):
+    fig = draw(resnet18(), (3, 224, 224), title="ResNet-18")
+    snippet = fig.tikz_snippet
+    assert snippet == fig.save(tmp_path / "snippet.tex", standalone=False).read_text(
+        encoding="utf-8"
+    )
+    assert r"\documentclass" not in snippet
+    assert r"\begin{document}" not in snippet
+    assert r"\end{document}" not in snippet
+    assert r"\definecolor" in snippet
+    assert r"\tikzset" in snippet
+    assert r"\begin{tikzpicture}" in snippet and r"\end{tikzpicture}" in snippet
+    assert snippet.count("{") - snippet.count(r"\{") == snippet.count("}") - snippet.count(r"\}")
+    assert "×" not in snippet and "→" not in snippet
+
+
+def test_tikz_dark_theme_and_transparent():
+    dark_opaque = draw(TinyCNN(), (3, 32, 32), theme="dark").tikz
+    dark_clear = draw(TinyCNN(), (3, 32, 32), theme="dark", transparent=True).tikz
+    light_clear = draw(TinyCNN(), (3, 32, 32), theme="light", transparent=True).tikz
+
+    assert "#0F1117" not in dark_opaque  # encoded as HTML{0F1117}
+    assert r"\definecolor{c0F1117}{HTML}{0F1117}" in dark_opaque
+    assert r"\fill[c0F1117] (0.0,0.0)" in dark_opaque
+
+    assert r"\fill[c0F1117] (0.0,0.0)" not in dark_clear
+    assert r"\fill[cFFFFFF] (0.0,0.0)" not in light_clear
+
+
 @pytest.mark.skipif(shutil.which("pdflatex") is None, reason="no LaTeX")
 def test_tikz_compiles(tmp_path):
     path = draw(TinyUNet(), (1, 32, 32)).save(tmp_path / "a.tex")

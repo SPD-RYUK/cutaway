@@ -10,10 +10,10 @@ from torch import nn
 from torchvision.models import inception_v3, resnet18, vgg16
 
 from cutaway import draw
-from cutaway.drawing import Circle, Label, Line, compose
+from cutaway.drawing import Circle, Label, Line, compose, flatten_shapes
 from cutaway.group import group
 from cutaway.layout import layout
-from cutaway.style import FILL, INK, relative_luminance
+from cutaway.style import FILL, INK, THEMES, relative_luminance
 from cutaway.trace import trace
 
 SVG = "{http://www.w3.org/2000/svg}"
@@ -169,7 +169,7 @@ def test_shortcut_labels_do_not_overlap():
 def test_an_activation_after_an_add_is_marked_on_its_circle():
     d = group(trace(Residual(), (3, 16, 16)))
     assert d.blocks[-1].kind == "add" and d.blocks[-1].activation == "ReLU"
-    shapes = compose(d, layout(d)).shapes
+    shapes = flatten_shapes(compose(d, layout(d)).shapes)
     assert [s for s in shapes if isinstance(s, Circle) and s.outline == FILL["act"]]
 
 
@@ -202,3 +202,110 @@ def test_repeat_brackets_stay_below_the_text_under_the_blocks():
     ]
     lowest_text = max(s.at[1] for s in shapes if isinstance(s, Label) and " + " in s.content)
     assert min(y for _, y in bracket.points) > lowest_text + 3
+
+
+def test_dark_theme_renders_consistently_across_formats():
+    import re
+
+    dark = THEMES["dark"]
+    fig = draw(TinyCNN(), (3, 32, 32), theme="dark", title="Dark CNN")
+    root = ET.fromstring(fig.svg)
+    first_polygon = next(root.iter(f"{SVG}polygon"))
+    assert first_polygon.get("fill") == dark.background == "#0f1117"
+    title_el = next(e for e, c in text_elements(root) if c == "Dark CNN")
+    assert title_el.get("fill") == dark.ink == "#e6edf3"
+
+    # TikZ defines and uses the same dark background and light ink colors.
+    assert r"\definecolor{c0F1117}{HTML}{0F1117}" in fig.tikz
+    assert r"\definecolor{cE6EDF3}{HTML}{E6EDF3}" in fig.tikz
+    assert r"\fill[c0F1117]" in fig.tikz
+
+    # PDF stream paints the same background and ink colors in RGB.
+    bg_rgb = " ".join(f"{int(dark.background[i : i + 2], 16) / 255:.4f}" for i in (1, 3, 5))
+    ink_rgb = " ".join(f"{int(dark.ink[i : i + 2], 16) / 255:.4f}" for i in (1, 3, 5))
+    assert re.search(rf"^{re.escape(bg_rgb)} rg$", fig.pdf.decode("latin-1"), re.MULTILINE)
+    assert re.search(rf"^{re.escape(ink_rgb)} rg$", fig.pdf.decode("latin-1"), re.MULTILINE)
+
+
+def test_grayscale_theme_uses_monochrome_palette_and_keeps_labels():
+    import re
+
+    light = draw(TinyCNN(), (3, 32, 32), title="Grayscale CNN")
+    gray = draw(TinyCNN(), (3, 32, 32), theme="grayscale", title="Grayscale CNN")
+    assert texts_of(gray.svg) == texts_of(light.svg)
+    colors = set(re.findall(r"#[0-9a-fA-F]{6}", gray.svg))
+    assert colors
+    for color in colors:
+        r, g, b = color[1:3].lower(), color[3:5].lower(), color[5:7].lower()
+        assert r == g == b, color
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_transparent_omits_background_polygon_in_svg_and_pdf(theme):
+    opaque = draw(TinyCNN(), (3, 32, 32), theme=theme)
+    clear = draw(TinyCNN(), (3, 32, 32), theme=theme, transparent=True)
+    opaque_root = ET.fromstring(opaque.svg)
+    clear_root = ET.fromstring(clear.svg)
+    width = float(opaque_root.attrib["width"])
+    height = float(opaque_root.attrib["height"])
+    bg = THEMES[theme].background
+
+    opaque_polys = list(opaque_root.iter(f"{SVG}polygon"))
+    clear_polys = list(clear_root.iter(f"{SVG}polygon"))
+    assert len(clear_polys) == len(opaque_polys) - 1
+    assert opaque_polys[0].get("fill") == bg
+    page_pts = f"0.0,0.0 {width:.1f},0.0 {width:.1f},{height:.1f} 0.0,{height:.1f}"
+    assert opaque_polys[0].get("points") == page_pts
+    assert all(p.get("points") != page_pts for p in clear_polys)
+
+    # Full-page background rectangle in PDF spans (0, height) down to (width, 0).
+    pdf_bg = (
+        f"0.00 {height:.2f} m\n{width:.2f} {height:.2f} l\n{width:.2f} 0.00 l\n0.00 0.00 l\nh\nf"
+    )
+    assert pdf_bg.encode("ascii") in opaque.pdf
+    assert pdf_bg.encode("ascii") not in clear.pdf
+
+
+def test_png_scale_three_and_invalid_scales(tmp_path):
+    fig = draw(TinyCNN(), (3, 32, 32))
+    root = ET.fromstring(fig.svg)
+    png = fig.save(tmp_path / "scaled.png", scale=3).read_bytes()
+    width, height = struct.unpack(">II", png[16:24])
+    assert (width, height) == (3 * int(root.attrib["width"]), 3 * int(root.attrib["height"]))
+    for bad in (0, -1, -0.5, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="scale"):
+            fig.save(tmp_path / "bad.png", scale=bad)
+
+
+def test_show_kernels_adds_kernel_labels_and_keeps_text_inside_page():
+    plain_texts = texts_of(draw(resnet18(), (3, 224, 224)).svg)
+    kernel_svg = draw(resnet18(), (3, 224, 224), show_kernels=True).svg
+    kernel_texts = texts_of(kernel_svg)
+    assert "3×3" in kernel_texts and "7×7 /2" in kernel_texts
+    assert "7×7 /2" not in plain_texts
+
+    for model, size in ((TinyCNN, (3, 32, 32)), (resnet18, (3, 224, 224))):
+        root = ET.fromstring(draw(model(), size, title="With kernels", show_kernels=True).svg)
+        width, height = float(root.attrib["width"]), float(root.attrib["height"])
+        for element, content in text_elements(root):
+            x, y = float(element.attrib["x"]), float(element.attrib["y"])
+            reach = 2.5 * len(content) if element.get("text-anchor") == "middle" else 0
+            assert reach <= x <= width - reach and 0 < y < height, content
+
+
+def test_svg_block_groups_carry_module_and_tooltip_without_extra_text():
+    d = group(trace(TinyCNN(), (3, 32, 32)))
+    drawing = compose(d, layout(d))
+    fig = draw(TinyCNN(), (3, 32, 32))
+    root = ET.fromstring(fig.svg)
+
+    groups = [g for g in root.iter(f"{SVG}g") if g.get("class") == "block"]
+    assert groups
+    modules = [g.get("data-module") for g in groups]
+    assert "input" in modules and "conv1" in modules
+
+    tooltips = [title.text or "" for g in groups if (title := g.find(f"{SVG}title")) is not None]
+    assert any("Conv2d 3×3" in t and "(+ ReLU)" in t for t in tooltips)
+
+    expected_labels = [s for s in flatten_shapes(drawing.shapes) if isinstance(s, Label)]
+    assert len(text_elements(root)) == len(expected_labels)

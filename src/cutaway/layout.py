@@ -84,9 +84,26 @@ def _size(block: Block) -> tuple[float, float, float]:
     return _scale(block.channels, *_WIDTH), _scale(tall, *_EXTENT), _scale(deep, *_EXTENT)
 
 
-def _label_width(block: Block) -> float:
+def kernel_label(block: Block) -> str:
+    """Short kernel and stride label for conv/deconv blocks, e.g. '3×3 /2'."""
+    if block.kind not in ("conv", "deconv") or not block.kernel:
+        return ""
+    k = "×".join(map(str, block.kernel))
+    if block.stride and any(s != 1 for s in block.stride):
+        s = (
+            str(block.stride[0])
+            if len(set(block.stride)) == 1
+            else "×".join(map(str, block.stride))
+        )
+        return f"{k} /{s}"
+    return k
+
+
+def _label_width(block: Block, *, show_kernels: bool = False) -> float:
     """Room for text under a block that may be wider than the box: a type, or activations."""
     lines = [block.label] if block.kind == "other" else []
+    if show_kernels and (klabel := kernel_label(block)):
+        lines.append(klabel)
     if block.activation and " + " in block.activation:
         lines.append(block.activation)
     return max(map(len, lines), default=0) * _CHARACTER
@@ -127,7 +144,7 @@ def _arcs(links: tuple[Link, ...], boxes: list[Box]) -> list[Arc]:
     return arcs
 
 
-def layout(diagram: Diagram) -> Scene:
+def layout(diagram: Diagram, *, show_kernels: bool = False) -> Scene:
     """Place the blocks left to right, centred on one line, with shortcuts above."""
     boxes: list[Box] = []
     stages: list[tuple[str, float, float]] = []
@@ -137,7 +154,8 @@ def layout(diagram: Diagram) -> Scene:
         members = []  # (block index, box size, extra room on each side)
         for index, block in run:
             size = _size(block)
-            extra = max(0, (_label_width(block) - size[0] - size[2] * SKEW - _GAP) / 2)
+            label_w = _label_width(block, show_kernels=show_kernels)
+            extra = max(0, (label_w - size[0] - size[2] * SKEW - _GAP) / 2)
             members.append((index, size, extra))
         span = sum(w + d * SKEW + 2 * extra for _, (w, _, d), extra in members)
         span += _GAP * (len(members) - 1)
@@ -165,5 +183,6 @@ def layout(diagram: Diagram) -> Scene:
     boxes = [replace(box, x=box.x + dx, y=box.y + dy) for box in boxes]
     arcs = [replace(arc, points=tuple((px + dx, py + dy) for px, py in arc.points)) for arc in arcs]
     stages = [(name, start + dx, end + dx) for name, start, end in stages]
-    height = max(ys) + dy + _LABEL_SPACE
+    label_space = _LABEL_SPACE + (12 if show_kernels else 0)
+    height = max(ys) + dy + label_space
     return Scene(tuple(boxes), tuple(arcs), tuple(stages), right + dx + _MARGIN, height)

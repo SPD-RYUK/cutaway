@@ -4,10 +4,10 @@ import math
 from collections.abc import Iterable
 from xml.sax.saxutils import escape
 
-from cutaway.drawing import Circle, Label, Line, Polygon, Shape, compose
+from cutaway.drawing import Circle, Group, Label, Line, Polygon, Shape, compose
 from cutaway.group import Diagram
 from cutaway.layout import Point, Scene
-from cutaway.style import FONT, INK
+from cutaway.style import FONT, THEMES, Theme
 
 
 def _xy(point: Point) -> str:
@@ -38,6 +38,12 @@ def _path(line: Line) -> str:
 
 def _element(shape: Shape) -> str:
     match shape:
+        case Group(module, tooltip, shapes):
+            escaped_module = escape(module, {'"': "&quot;"})
+            data_attr = f' data-module="{escaped_module}"' if module else ""
+            title_el = f"<title>{escape(tooltip)}</title>" if tooltip else ""
+            children = "".join(map(_element, shapes))
+            return f'<g class="block"{data_attr}>{title_el}{children}</g>'
         case Polygon(points, fill, outline, dashed):
             edge = ""
             if outline:
@@ -52,20 +58,35 @@ def _element(shape: Shape) -> str:
         case Circle((x, y), radius, fill, outline, width):
             edge = f' stroke="{outline}" stroke-width="{width}"' if outline else ""
             return f'<circle cx="{x:.1f}" cy="{y:.1f}" r="{radius:.1f}" fill="{fill}"{edge}/>'
-        case Label((x, y), content, size, centered, bold, angle):
+        case Label((x, y), content, size, centered, bold, angle, color):
             extra = ' font-weight="bold"' if bold else ""
             if angle:
                 extra += f' transform="rotate({-angle} {x:.1f} {y:.1f})"'
             anchor = "middle" if centered else "start"
             return (
                 f'<text x="{x:.1f}" y="{y:.1f}" font-size="{size}" text-anchor="{anchor}" '
-                f'fill="{INK}"{extra}>{escape(content)}</text>'
+                f'fill="{color}"{extra}>{escape(content)}</text>'
             )
 
 
-def render_svg(diagram: Diagram, scene: Scene, *, title: str | None = None) -> str:
+def render_svg(
+    diagram: Diagram,
+    scene: Scene,
+    *,
+    title: str | None = None,
+    theme: Theme = THEMES["light"],
+    transparent: bool = False,
+    show_kernels: bool = False,
+) -> str:
     """The whole figure as one SVG document."""
-    drawing = compose(diagram, scene, title=title)
+    drawing = compose(
+        diagram,
+        scene,
+        title=title,
+        theme=theme,
+        transparent=transparent,
+        show_kernels=show_kernels,
+    )
     opening = (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{drawing.width}" '
         f'height="{drawing.height}" viewBox="0 0 {drawing.width} {drawing.height}" '

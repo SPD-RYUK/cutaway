@@ -50,13 +50,24 @@ jobs:
           assert "site-packages" in (cutaway.__file__ or ""), cutaway.__file__
           assert set(cutaway.__all__) == {"Figure", "TraceError", "draw"}
           assert res.files("cutaway").joinpath("py.typed").is_file()
-          fig = cutaway.draw(nn.Sequential(nn.Conv2d(3, 8, 3, padding=1), nn.ReLU()), (3, 16, 16))
+          fig = cutaway.draw(
+              nn.Sequential(nn.Conv2d(3, 8, 3, padding=1), nn.ReLU()),
+              (3, 16, 16),
+              theme="dark",
+              transparent=True,
+              show_kernels=True,
+          )
           with tempfile.TemporaryDirectory() as tmp:
               out = pathlib.Path(tmp)
               assert fig.save(out / "a.svg").read_text(encoding="utf-8").startswith("<svg")
               assert fig.save(out / "a.png").read_bytes()[:4] == b"\x89PNG"
+              assert fig.save(out / "a.pdf").read_bytes()[:4] == b"%PDF"
               assert r"\begin{tikzpicture}" in fig.save(out / "a.tex").read_text(encoding="utf-8")
+              snippet = fig.save(out / "snippet.tex", standalone=False).read_text(encoding="utf-8")
+              assert r"\begin{tikzpicture}" in snippet
+              assert r"\documentclass" not in snippet
           PY
+          uv run --no-sync cutaway --help
 
   latex:
     runs-on: ubuntu-latest

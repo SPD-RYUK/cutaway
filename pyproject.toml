@@ -25,6 +25,9 @@ dependencies = [
     "torch>=2.0",
 ]
 
+[project.scripts]
+cutaway = "cutaway.cli:main"
+
 [project.urls]
 Homepage = "https://github.com/SPD-RYUK/cutaway"
 Documentation = "https://github.com/SPD-RYUK/cutaway#readme"
