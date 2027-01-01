@@ -1,7 +1,7 @@
 # cutaway
 
 [![CI](https://github.com/SPD-RYUK/cutaway/actions/workflows/ci.yml/badge.svg)](https://github.com/SPD-RYUK/cutaway/actions/workflows/ci.yml)
-![Python 3.10 or newer](https://img.shields.io/badge/python-3.10%2B-blue)
+![Python 3.11 or newer](https://img.shields.io/badge/python-3.11%2B-blue)
 [![MIT license](https://img.shields.io/badge/license-MIT-green)](https://github.com/SPD-RYUK/cutaway/blob/main/LICENSE)
 
 cutaway draws a PyTorch CNN as a 3D diagram you can put in a paper or on a slide. It runs your
@@ -23,7 +23,7 @@ LaTeX. Your model is left as it was.
 
 ## Install
 
-cutaway is not on PyPI yet. Install it from GitHub with Python 3.10 or newer:
+cutaway is not on PyPI yet. Install it from GitHub with Python 3.11 or newer:
 
 ```bash
 pip install git+https://github.com/SPD-RYUK/cutaway.git
@@ -200,7 +200,7 @@ uv run ruff format --check
 uv run ty check
 ```
 
-CI runs these checks across Python 3.10–3.13, verifies the built wheel, and compiles the TikZ
+CI runs these checks across Python 3.11–3.13, verifies the built wheel, and compiles the TikZ
 gallery figures with `pdflatex`.
 
 To rebuild the gallery:

@@ -5,7 +5,7 @@ test models to layout fixes, new PyTorch layer mappings, and documentation updat
 
 ## Prerequisites
 
-- Python 3.10 or newer
+- Python 3.11 or newer
 - [uv](https://docs.astral.sh/uv/) for dependency management and running checks
 - Optional: `pdflatex` with `texlive-latex-extra`, `texlive-pictures`, and `lmodern` if you want
   to compile TikZ outputs locally (the TikZ compilation test skips automatically if `pdflatex` is
