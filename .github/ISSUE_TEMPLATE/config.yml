@@ -1,6 +1,9 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Usage questions & troubleshooting
+  - name: Questions, ideas & model showcases (GitHub Discussions)
+    url: https://github.com/SPD-RYUK/cutaway/discussions
+    about: Ask usage questions, share diagrams, or discuss ideas in GitHub Discussions.
+  - name: Usage guide & troubleshooting
     url: https://github.com/SPD-RYUK/cutaway/blob/main/SUPPORT.md
     about: Check the README, troubleshooting tips, and support guide before opening an issue.
   - name: Security vulnerability

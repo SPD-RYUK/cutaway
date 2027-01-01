@@ -13,7 +13,11 @@ Need help drawing a model or debugging a diagram? Here is the fastest way to get
 
 ## Asking questions and reporting problems
 
-Open an issue on GitHub using the matching template:
+- **Questions, tips, or model showcases:** start a thread in
+  [GitHub Discussions](https://github.com/SPD-RYUK/cutaway/discussions).
+
+For bugs, unsupported models, or feature requests, open an issue on GitHub using the matching
+template:
 
 - **Bug or crash (`TraceError`, broken SVG/PNG, LaTeX compile error):** use the
   [Bug report](https://github.com/SPD-RYUK/cutaway/issues/new?template=bug_report.yml) form.
