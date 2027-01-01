@@ -22,7 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   animated ResNet-18 hero demo video (`gallery/media/demo.mp4`) generated from
   cutaway's own layout data.
 - PEP 561 `py.typed` marker for downstream type checking.
-- CI workflows for Python 3.10–3.13 tests, `ruff`, `ty`, package build verification, `pdflatex`
+- CI workflows for Python 3.11–3.13 tests, `ruff`, `ty`, package build verification, `pdflatex`
   TikZ compilation, CodeQL scanning, Dependabot (`uv` and `github-actions`), and tag-driven GitHub
   Releases.
 - Open-source community and governance documentation (`ARCHITECTURE.md`, `CONTRIBUTING.md`,
