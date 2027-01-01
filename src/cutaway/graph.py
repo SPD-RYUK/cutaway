@@ -35,6 +35,7 @@ class Node:
     kernel: tuple[int, ...] = ()  # filter size of a convolution, e.g. (3, 3)
     config: str = ""  # a convolution's stride, padding, dilation and groups
     axes: tuple[str, ...] = ()  # what each entry of shape holds, see cutaway.axes
+    stride: tuple[int, ...] = ()  # step size of a convolution, e.g. (2, 2)
 
 
 @dataclass(frozen=True)

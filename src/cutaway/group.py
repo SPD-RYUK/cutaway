@@ -34,6 +34,9 @@ class Block:
     stage: str
     node_ids: tuple[int, ...]
     unit: str = ""  # module path shared by the blocks that repeat together
+    kernel: tuple[int, ...] = ()
+    stride: tuple[int, ...] = ()
+    tooltip: str = ""
 
 
 @dataclass(frozen=True)
@@ -130,6 +133,56 @@ def _channels(node: Node) -> int:
 def _size(node: Node) -> tuple[int, ...]:
     """The spatial size, such as height and width."""
     return tuple(n for n, axis in zip(node.shape, node.axes, strict=True) if axis == SPACE)
+
+
+def _format_stride(stride: tuple[int, ...]) -> str:
+    if not stride or all(s == 1 for s in stride):
+        return ""
+    if len(set(stride)) == 1:
+        return f"s{stride[0]}"
+    return "s" + "×".join(map(str, stride))
+
+
+def _tooltip(head: Node, steps: list[Node]) -> str:
+    """Short human-readable summary of a block for hover tooltips."""
+    channels = _channels(head)
+    size = _size(head)
+    size_text = "×".join(map(str, size))
+    if head.kind == "input":
+        parts = ["input", f"{channels} ch"]
+        if size_text:
+            parts.append(size_text)
+        return " · ".join(parts)
+
+    parts: list[str] = []
+    if head.name:
+        parts.append(head.name)
+    if head.kind in ("conv", "deconv"):
+        desc = head.type_name
+        if head.kernel:
+            desc += f" {'×'.join(map(str, head.kernel))}"
+        stride_text = _format_stride(head.stride)
+        if stride_text:
+            desc += f" {stride_text}"
+        parts.append(desc)
+    else:
+        parts.append(head.type_name)
+    parts.append(f"{channels} ch")
+    if size_text:
+        parts.append(size_text)
+    text = " · ".join(parts)
+    folded = list(dict.fromkeys(step.type_name for step in steps if step.id != head.id))
+    if folded:
+        text += f" (+ {', '.join(folded)})"
+    return text
+
+
+def _with_repeat_tooltip(block: Block, total: int) -> str:
+    base = block.tooltip
+    suffix = f" (×{block.repeat})"
+    if block.repeat > 1 and base.endswith(suffix):
+        base = base[: -len(suffix)]
+    return f"{base} (×{total})"
 
 
 def _describe(node: Node) -> str:
@@ -353,7 +406,12 @@ def _collapse(
             if link.target not in stands_for
         ]
         blocks = [
-            replace(blocks[i], repeat=repeats[i][0], unit=repeats[i][1])
+            replace(
+                blocks[i],
+                repeat=repeats[i][0],
+                unit=repeats[i][1],
+                tooltip=_with_repeat_tooltip(blocks[i], repeats[i][0]),
+            )
             if i in repeats
             else blocks[i]
             for i in kept
@@ -392,6 +450,9 @@ def group(graph: Graph, *, collapse: bool = True) -> Diagram:
             repeat=1,
             stage="",
             node_ids=tuple(sorted(step.id for step in drafts[i].steps)),
+            kernel=head.kernel,
+            stride=head.stride,
+            tooltip=_tooltip(head, drafts[i].steps),
         )
         for i, head in zip(path, heads, strict=True)
     ]

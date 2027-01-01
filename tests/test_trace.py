@@ -160,3 +160,92 @@ def test_buffers_are_restored_even_if_forward_insists_on_updating_them():
 def test_an_input_size_that_is_not_a_shape_is_explained(input_size):
     with pytest.raises(TraceError, match=r"input_size.*\(3, 224, 224\)"):
         trace(TinyCNN(), input_size)
+
+
+def test_batched_tensor_input_is_used_without_adding_a_batch_dim():
+    x = torch.randn(2, 3, 32, 32)
+    g = trace(TinyCNN(), x)
+    assert g.nodes[0].shape == (2, 3, 32, 32)
+    assert g.nodes[1].shape == (2, 8, 32, 32)
+    assert g.nodes[-1].shape == (2, 10)
+
+
+@pytest.mark.parametrize("bad_tensor", [torch.tensor(1.0), torch.zeros(0, 3, 8, 8)])
+def test_invalid_tensor_input_raises_trace_error(bad_tensor):
+    with pytest.raises(TraceError, match="input_size tensor"):
+        trace(TinyCNN(), bad_tensor)
+
+
+def test_leading_batch_tuple_gives_explicit_hint():
+    with pytest.raises(
+        TraceError,
+        match=(
+            r"Did you include the batch size\?.*"
+            r"without a leading 1, or pass a batched torch\.Tensor directly\."
+        ),
+    ):
+        trace(TinyCNN(), (1, 3, 32, 32))
+
+
+def test_conv_stride_is_recorded_for_modules_and_functionals():
+    class FunctionalConv(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.weight = nn.Parameter(torch.randn(4, 3, 3, 3))
+            self.tail = nn.Identity()  # ensure the module is opened rather than treated as a leaf
+
+        def forward(self, x):
+            return self.tail(nn.functional.conv2d(x, self.weight, stride=(2, 1), padding=1))
+
+    mod_graph = trace(nn.Sequential(nn.Conv2d(3, 4, 3, stride=2, padding=1)), (3, 16, 16))
+    assert mod_graph.nodes[1].kernel == (3, 3)
+    assert mod_graph.nodes[1].stride == (2, 2)
+
+    fn_graph = trace(FunctionalConv(), (3, 16, 16))
+    assert fn_graph.nodes[1].kernel == (3, 3)
+    assert fn_graph.nodes[1].stride == (2, 1)
+
+
+@pytest.mark.skipif(not hasattr(nn, "RMSNorm"), reason="no nn.RMSNorm")
+def test_rmsnorm_is_recorded_as_norm():
+    model = nn.Sequential(nn.Linear(8, 8), nn.RMSNorm(8))
+    g = trace(model, (8,))
+    assert [n.kind for n in g.nodes] == ["input", "linear", "norm"]
+
+
+def test_timm_leaf_modules_and_fused_norm_act():
+    from cutaway.group import group
+
+    class DropPath(nn.Module):
+        def forward(self, x):
+            return x
+
+    DropPath.__module__ = "timm.layers.drop"
+
+    class LayerNorm2d(nn.Module):
+        def forward(self, x):
+            return x
+
+    LayerNorm2d.__module__ = "timm.layers.norm"
+
+    class BatchNormAct2d(nn.BatchNorm2d):
+        def __init__(self, num_features):
+            super().__init__(num_features)
+            self.act = nn.ReLU()
+
+        def forward(self, input):
+            return self.act(super().forward(input))
+
+    BatchNormAct2d.__module__ = "timm.layers.norm_act"
+
+    model = nn.Sequential(
+        nn.Conv2d(3, 8, 3, padding=1),
+        BatchNormAct2d(8),
+        LayerNorm2d(),
+        DropPath(),
+    )
+    g = trace(model, (3, 16, 16))
+    assert [n.kind for n in g.nodes] == ["input", "conv", "norm", "act", "norm", "dropout"]
+    d = group(g)
+    assert [b.kind for b in d.blocks] == ["input", "conv"]
+    assert d.blocks[1].activation == "ReLU"

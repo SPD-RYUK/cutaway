@@ -6,15 +6,11 @@ not carry fixed release dates—feedback and pull requests are welcome via
 
 ## Near term
 
-- **Expanded CNN test matrix:** Broaden automated regression coverage across additional
-  `torchvision` and `timm`-style CNN architectures (e.g., EfficientNet, RegNet, ShuffleNet).
+- **Selective sub-module / depth control:** Allow expanding or collapsing specific stages by name
+  for very deep architectures.
 
 ## Mid term
 
-- **Optional CLI entry point:** Provide a lightweight command-line interface for exporting models
-  defined in Python modules without boilerplate scripts.
-- **Configurable styling and themes:** Expose clean options for color palettes (including paper
-  monochrome and dark-slide presets), font families, and PNG export scale (`zoom`).
 - **Multi-input and richer branching:** Support models with multiple inputs and improve layout
   readability for dense or deeply branched architectures (such as DenseNet or FPN-style necks).
 - **Improved `einsum` and custom-op axis tracking:** Handle channel propagation through common
@@ -22,10 +18,8 @@ not carry fixed release dates—feedback and pull requests are welcome via
 
 ## Longer term / exploratory
 
-- **Interactive HTML / SVG inspection:** Optional hover tooltips showing full module paths, kernel
-  sizes, strides, and parameter counts while preserving clean static print exports.
-- **Selective sub-module / depth control:** Allow expanding or collapsing specific stages by name
-  for very deep architectures.
+- **Additional typography and layout tuning:** Expose customizable font families and fine-grained
+  spacing/projection controls without sacrificing SVG/PDF/TikZ parity.
 
 ## Non-goals (for now)
 

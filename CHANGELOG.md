@@ -7,6 +7,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Zero-dependency vector PDF 1.4 exporter (`cutaway.pdf`) available via `Figure.pdf` and
+  `Figure.save("model.pdf")`.
+- Color themes (`Theme`, `THEMES`, `get_theme()` in `cutaway.style`) with `"light"`, `"dark"`, and
+  `"grayscale"` presets, all enforcing `>= 0.07` luminance separation between distinct fills and
+  `>= 4.5` WCAG AA ink-to-background contrast, plus `transparent=True` support for slides.
+- Embeddable `\input`-ready TikZ snippet output via `Figure.tikz_snippet` and
+  `Figure.save("model.tex", standalone=False)` (or `--snippet` on the CLI).
+- Interactive SVG hover tooltips (`<g class="block" data-module="...">` + `<title>`) in
+  `cutaway.svg` and optional convolution kernel/stride annotations via `show_kernels=True`.
+- Configurable PNG raster scale via `Figure.save("model.png", scale=...)` (default `2`) and
+  `--scale` on the CLI.
+- `cutaway` command-line entry point (`cutaway.cli`) for tracing `module:Symbol` or
+  `path/to/file.py:Symbol` targets with `--input-size`, `--output`, `--title`, `--no-collapse`,
+  `--theme`, `--transparent`, `--show-kernels`, `--scale`, `--snippet`, and `--open`.
+- Support for passing a batched `torch.Tensor` directly as `input_size`, plus an actionable
+  `TraceError` hint when a shape tuple starts with a leading `1` batch dimension.
+- Layer recognition for `torch.nn.RMSNorm` and common `timm` / `segmentation_models_pytorch`
+  modules (`DropPath`, `LayerNorm2d`, fused `BatchNormAct2d`, `Swish`, and `SelectAdaptivePool2d`).
+- 11-model Visual Atlas gallery (`vgg16`, `resnet18`, `resnet50`, `unet`, `convnext_tiny`,
+  `mobilenet_v3_large`, `efficientnet_b0`, `googlenet`, `regnet_y_400mf`, `unet3d`, and
+  `audio_cnn_1d`) with light/dark SVGs, PNG, PDF, and TikZ outputs, deployed via
+  `.github/workflows/pages.yml`.
+- Examples pack in `examples/`: Google Colab quickstart notebook (`cutaway_quickstart.ipynb`),
+  Overleaf-ready two-column paper template (`latex_paper/main.tex`), Hugging Face Gradio Space
+  (`hf_space/`), and volumetric 3D U-Net script (`unet3d_monai.py`).
+
 ## [0.1.0] - 2027-01-01
 
 ### Added

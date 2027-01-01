@@ -13,6 +13,7 @@ out/
 *.aux
 *.log
 *.pdf
+!gallery/figures/*.pdf
 # local notes
 /docs/
 .DS_Store

@@ -372,3 +372,27 @@ def test_a_module_that_another_stage_also_sits_in_names_neither():
     backbone.add_module("tail", nn.Conv2d(8, 8, 3, padding=1))
     model = nn.Sequential(OrderedDict(backbone=backbone))
     assert stage_names(diagram(model, (3, 8, 8))) == ["stage 1", "tail"]
+
+
+def test_block_kernel_stride_and_tooltip_on_tinycnn():
+    d = diagram(TinyCNN(), (3, 32, 32))
+    assert d.blocks[0].tooltip == "input · 3 ch · 32×32"
+    conv = d.blocks[1]
+    assert conv.kernel == (3, 3)
+    assert conv.stride == (1, 1)
+    assert conv.tooltip == "conv1 · Conv2d 3×3 · 8 ch · 32×32 (+ BatchNorm2d, ReLU)"
+    linear = d.blocks[-1]
+    assert linear.kernel == ()
+    assert linear.stride == ()
+    assert "fc" in linear.tooltip and "Linear" in linear.tooltip and "10 ch" in linear.tooltip
+
+
+def test_block_stride_and_repeat_tooltip_on_resnet18():
+    d = diagram(resnet18())
+    stem = d.blocks[1]
+    assert stem.kernel == (7, 7)
+    assert stem.stride == (2, 2)
+    assert stem.tooltip == "conv1 · Conv2d 7×7 s2 · 64 ch · 112×112 (+ BatchNorm2d, ReLU)"
+    repeated = [b for b in d.blocks if b.repeat == 2]
+    assert repeated
+    assert all(b.tooltip.endswith(" (×2)") for b in repeated)
