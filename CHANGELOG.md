@@ -7,6 +7,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] - 2027-01-01
+
 ### Added
 
 - PyTorch forward-pass tracer (`cutaway.trace`) combining module hooks, `TorchFunctionMode`, and
@@ -37,4 +39,5 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Escape LaTeX-unsafe characters (`×`, `→`, `_`, `%`, etc.) in TikZ output and prevent colliding
   unknown-layer and shortcut labels.
 
-[Unreleased]: https://github.com/SPD-RYUK/cutaway/commits/main
+[Unreleased]: https://github.com/SPD-RYUK/cutaway/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/SPD-RYUK/cutaway/releases/tag/v0.1.0

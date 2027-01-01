@@ -1,6 +1,7 @@
 # cutaway
 
 [![CI](https://github.com/SPD-RYUK/cutaway/actions/workflows/ci.yml/badge.svg)](https://github.com/SPD-RYUK/cutaway/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/cutaway)](https://pypi.org/project/cutaway/)
 ![Python 3.11 or newer](https://img.shields.io/badge/python-3.11%2B-blue)
 [![MIT license](https://img.shields.io/badge/license-MIT-green)](https://github.com/SPD-RYUK/cutaway/blob/main/LICENSE)
 
@@ -23,16 +24,16 @@ LaTeX. Your model is left as it was.
 
 ## Install
 
-cutaway is not on PyPI yet. Install it from GitHub with Python 3.11 or newer:
+Install cutaway with Python 3.11 or newer:
 
 ```bash
-pip install git+https://github.com/SPD-RYUK/cutaway.git
+pip install cutaway
 ```
 
 Or with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv add git+https://github.com/SPD-RYUK/cutaway.git
+uv add cutaway
 ```
 
 This installs PyTorch (`>=2.0`) and `resvg-py` (`>=0.2`) too. You don't need a GPU, LaTeX, or

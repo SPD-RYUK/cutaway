@@ -4,12 +4,8 @@ This roadmap tracks planned directions for cutaway. Items are ordered roughly by
 not carry fixed release dates—feedback and pull requests are welcome via
 [GitHub Issues](https://github.com/SPD-RYUK/cutaway/issues).
 
-## Near term (v0.1.0 release readiness)
+## Near term
 
-- **PyPI publication:** Publish `cutaway` to PyPI via GitHub Actions Trusted Publishing (OIDC) so
-  users can run `pip install cutaway` / `uv add cutaway` directly.
-- **Stable public API review:** Finalize the `draw()`, `Figure`, and `TraceError` signatures and
-  tag `v0.1.0`.
 - **Expanded CNN test matrix:** Broaden automated regression coverage across additional
   `torchvision` and `timm`-style CNN architectures (e.g., EfficientNet, RegNet, ShuffleNet).
 
